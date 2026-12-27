@@ -51,6 +51,7 @@ type probeReport struct {
 	Timeline   timelineReport    `json:"timeline"`
 	AlbumProbe *albumProbeReport `json:"album_probe,omitempty"`
 	VideoProbe *videoProbeReport `json:"video_probe,omitempty"`
+	FileProbe  *fileProbeReport  `json:"file_probe,omitempty"`
 }
 
 func main() {
@@ -72,6 +73,7 @@ func run() int {
 	albumProbeFlag := flag.Bool("album-probe", false, "额外执行相册、缩略图、WebDAV 原图与 SMB 只读探测")
 	periodProbeFlag := flag.Bool("period-probe", false, "只读探测 member_timeline 不同 period 粒度")
 	videoProbeFlag := flag.Bool("video-probe", false, "额外执行视频列表与 WebDAV Range 只读探测")
+	fileProbeFlag := flag.Bool("file-probe", false, "额外执行文件管理目录、详情、回收站与任务只读探测")
 	flag.Parse()
 
 	paths, err := config.PortablePaths()
@@ -188,7 +190,7 @@ func run() int {
 		},
 	}
 	overallTimeout := 45 * time.Second
-	if *albumProbeFlag || *videoProbeFlag || *periodProbeFlag {
+	if *albumProbeFlag || *videoProbeFlag || *periodProbeFlag || *fileProbeFlag {
 		overallTimeout = 120 * time.Second
 	}
 	if *timeout > 0 && *timeout*3 > overallTimeout {
@@ -236,6 +238,11 @@ func run() int {
 		videoReport = runVideoProbe(ctx, client)
 		report.VideoProbe = videoReport
 	}
+	var fileReport *fileProbeReport
+	if *fileProbeFlag {
+		fileReport = runFileProbe(ctx, client)
+		report.FileProbe = fileReport
+	}
 	if *jsonOutput {
 		data, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
@@ -250,6 +257,9 @@ func run() int {
 		}
 		if videoReport != nil {
 			printVideoProbe(videoReport)
+		}
+		if fileReport != nil {
+			printFileProbe(fileReport)
 		}
 	}
 	if poolErr != nil || timelineErr != nil {
