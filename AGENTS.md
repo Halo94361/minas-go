@@ -107,7 +107,7 @@ cmd/minas-go  ->  internal/ui  ->  internal/app  ->  internal/nas
 - 访问设备页面时终结 mTLS，调用 `plugincenter/get_access_token` 获取 `data.data.token`，向 `/plugin/*`、`/mediacenter/*` 与 `/cgi-bin/*` 注入 `Authorization` 与 `Cookie: token=<token>`。遇到 401 或 403 时刷新令牌并重试一次。
 - 代理向页面注入 shim，将 `window.parent.postMessage` 的 `xunleiAuthorize`、`getDeviceInfo`、`openvideo`、`openMediaDir` 等命令转发到本地 app 接口；命令按页面来源校验后再处理。
 - 迅雷 OAuth 授权链接中的 `redirect_uri` 为 `http://xiaomi.station.local`。代理拦截该地址的回调请求，取出 `code`，通过事件通知 UI 与插件页面，并返回关闭提示页。
-- 影视墙页面的 `openvideo` 指令包含播放列表与当前索引；客户端把视频路径注册到本地 `MediaProxy`（WebDAV Range 流），使用本机原生播放器播放并由 PC 端 Media Foundation 与 DXVA 硬件解码。播放列表切换、字幕与最近观看上报在 M6 接入。
+- 影视墙页面的 `openvideo` 指令包含播放列表与当前索引；客户端把视频路径注册到本地 `MediaProxy`（WebDAV Range 流），使用本机原生播放器播放并由 PC 端 Media Foundation 与 DXVA 硬件解码。播放优先级为本机原生解码与本机字幕解析优先，本机不支持的格式回退到设备内部转码与设备字幕接口，外部播放器作为手动备选。播放列表切换、字幕与最近观看上报在 M6 接入。
 - 插件页只包含迅雷与百度网盘；应用中心、插件市场、插件安装卸载管理与摄像头入口不纳入当前版本。
 - 迅雷、百度网盘的第三方 OAuth 跳转由插件页面发起，客户端负责回调地址拦截与授权结果回传。
 
