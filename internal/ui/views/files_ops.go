@@ -411,6 +411,9 @@ func (sh *Shell) fileContextMenu(m *filesModel, menu *ui.Menu, entry app.FileEnt
 			menu.Item("打开文件夹").OnClick(func() { m.openPath(entry.Path) })
 			menu.Item("详情").OnClick(func() { m.setDetail(entry) })
 		} else {
+			if isImageFileEntry(entry) && !m.trashModeSig.Peek() {
+				menu.Item("打开大图").OnClick(func() { sh.openFileImageViewer(m, entry) })
+			}
 			menu.Item("查看预览").OnClick(func() { m.setDetail(entry) })
 		}
 	}

@@ -78,6 +78,25 @@ func (s *Services) Preview(ctx context.Context, filePath string) (FilePreview, e
 	}
 }
 
+// OriginalImage 返回文件图片查看器使用的原图字节。
+// HEIC/AVIF 等桌面端难以直接解码的格式走设备 preview 档转码图，其余优先读取 WebDAV 原图。
+func (s *Services) OriginalImage(ctx context.Context, filePath string, sizeBytes uint64) ([]byte, error) {
+	cleaned, err := s.ensureUnderRoots(ctx, filePath)
+	if err != nil {
+		return nil, err
+	}
+	if fileCategory(cleaned, false) != "image" {
+		return nil, wrapAppError(fmt.Errorf("非图片文件不支持原图预览: %s", path.Base(cleaned)), "FILE_PREVIEW", "该文件不是图片")
+	}
+	data, err := s.OriginalPreview(ctx, PhotoItem{
+		Name: path.Base(cleaned), Path: cleaned, SizeBytes: sizeBytes,
+	})
+	if err != nil {
+		return nil, wrapAppError(err, "FILE_PREVIEW", "读取原图失败")
+	}
+	return data, nil
+}
+
 type textByteOrder uint8
 
 const (

@@ -54,6 +54,9 @@ type Shell struct {
 	viewerExpandSeq int
 	viewerCanvasEl  ui.Element
 	viewerStageEl   ui.Element
+
+	fileViewerOpen   *ui.Signal[bool]
+	fileViewerLaunch fileImageViewerLaunch
 }
 
 // NewShell 创建页面集合。
@@ -252,6 +255,7 @@ func (sh *Shell) Home() {
 			sh.statusBar()
 		})
 		sh.viewerLayer()
+		sh.fileImageViewerLayer()
 	})
 }
 

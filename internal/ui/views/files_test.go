@@ -36,6 +36,7 @@ type fakeFileBackend struct {
 	trashItems     []app.TrashItem
 	dirEntries     map[string][]app.FileEntry
 	previewByName  map[string]app.FilePreview
+	originalCalls  []string
 }
 
 var testPNG = func() []byte {
@@ -206,6 +207,17 @@ func (f *fakeFileBackend) Preview(ctx context.Context, filePath string) (app.Fil
 	default:
 		return app.FilePreview{Kind: "media", Name: base, Path: filePath}, nil
 	}
+}
+
+func (f *fakeFileBackend) OriginalImage(ctx context.Context, filePath string, sizeBytes uint64) ([]byte, error) {
+	f.mu.Lock()
+	f.originalCalls = append(f.originalCalls, filePath)
+	f.mu.Unlock()
+	base := path.Base(filePath)
+	if p, ok := f.previewByName[base]; ok && len(p.Data) > 0 {
+		return p.Data, nil
+	}
+	return testPNG, nil
 }
 
 func (f *fakeFileBackend) FileStreamURL(ctx context.Context, entry app.FileEntry) (string, error) {

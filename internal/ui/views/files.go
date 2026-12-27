@@ -347,8 +347,13 @@ func (sh *Shell) files() {
 			m.setSelectMode(false)
 		}
 	})
+	for _, key := range []ui.Key{ui.KeyUp, ui.KeyDown, ui.KeyLeft, ui.KeyRight} {
+		k := key
+		ui.Shortcut(0, k, func() { m.moveSelectionByKey(k) })
+	}
 
 	_ = c
+	focusedInitialList := false
 	ui.Box().Style(
 		style.Width(style.Fill),
 		style.Height(style.Fill),
@@ -382,7 +387,24 @@ func (sh *Shell) files() {
 						ui.Show(func() bool { return m.trashModeSig.Get() || !m.viewGridSig.Get() }, func() {
 							filesListHeaderRow(m)
 						})
-						ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.MinWidth(0)).Children(func() {
+						listBox := ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.MinWidth(0)).Focusable().Label("文件列表").OnKey(func(ev ui.KeyEvent) bool {
+							if ev.Mods != 0 || m.trashModeSig.Peek() {
+								return false
+							}
+							switch ev.Key {
+							case ui.KeyUp, ui.KeyDown, ui.KeyLeft, ui.KeyRight:
+								m.moveSelectionByKey(ev.Key)
+								return true
+							}
+							return false
+						})
+						ui.Effect(func() {
+							if !focusedInitialList {
+								focusedInitialList = true
+								listBox.Focus()
+							}
+						})
+						listBox.Children(func() {
 							ui.Show(m.trashModeSig.Get, func() {
 								sh.filesTrashContent(m)
 							}, func() {
@@ -458,7 +480,14 @@ func (sh *Shell) filesListView(m *filesModel) {
 func (sh *Shell) filesGridView(m *filesModel) {
 	ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill), style.Padding(theme.Space1)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(theme.Space2)).Children(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(theme.Space2)).Children(func() {
+			gridRow := ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Gap(theme.Space2))
+			gridSize := gridRow.Size()
+			ui.WatchFunc(func() float32 { return gridSize.Get().Width }, func(w float32, _ float32) {
+				if w > 0 {
+					m.gridWidthSig.Set(w)
+				}
+			}, nil)
+			gridRow.Children(func() {
 				ui.For(func() []app.FileEntry {
 					return m.entriesSig.Get()
 				}, func(entry app.FileEntry) string { return entry.Path }, func(entry app.FileEntry) {
@@ -682,6 +711,7 @@ func fileDateLabel(ms int64, t time.Time) string {
 }
 
 func (sh *Shell) fileHandleEntryClick(m *filesModel, entry app.FileEntry) {
+	m.cursorPathSig.Set(entry.Path)
 	if m.selectMode.Peek() {
 		m.selected.Toggle(m.entryKey(entry))
 		return

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"minas-go/internal/app"
+	"minas-go/internal/ui/theme"
 )
 
 type fileRootsState struct {
@@ -104,14 +105,17 @@ type filesModel struct {
 	metaSig      *ui.Signal[fileListMeta]
 	trashMetaSig *ui.Signal[fileListMeta]
 
-	orderBySig  *ui.Signal[string]
-	descSig     *ui.Signal[bool]
-	showDotSig  *ui.Signal[bool]
-	viewGridSig *ui.Signal[bool]
-	selectMode  *ui.Signal[bool]
-	selected    *ui.Set[string]
-	reloadTick  *ui.Signal[int]
-	trashTick   *ui.Signal[int]
+	orderBySig    *ui.Signal[string]
+	descSig       *ui.Signal[bool]
+	showDotSig    *ui.Signal[bool]
+	viewGridSig   *ui.Signal[bool]
+	selectMode    *ui.Signal[bool]
+	selected      *ui.Set[string]
+	reloadTick    *ui.Signal[int]
+	trashTick     *ui.Signal[int]
+	cursorPathSig *ui.Signal[string]
+	revealPathSig *ui.Signal[string]
+	gridWidthSig  *ui.Signal[float32]
 
 	detailTargetSig *ui.Signal[string]
 	detailSig       *ui.Signal[fileDetailState]
@@ -175,6 +179,9 @@ func newFilesModel() *filesModel {
 		selected:           ui.NewSet[string](),
 		reloadTick:         ui.NewSignal(0),
 		trashTick:          ui.NewSignal(0),
+		cursorPathSig:      ui.NewSignal(""),
+		revealPathSig:      ui.NewSignal(""),
+		gridWidthSig:       ui.NewSignal(theme.FileGridCardMinWidth * 4),
 		detailTargetSig:    ui.NewSignal(""),
 		detailSig:          ui.NewSignalFunc(fileDetailState{}, stateEqual),
 		previewTarget:      ui.NewSignal(""),
@@ -463,6 +470,7 @@ func (m *filesModel) trashRequestFromSelected() app.TrashRequest {
 }
 
 func (m *filesModel) setDetail(entry app.FileEntry) {
+	m.cursorPathSig.Set(entry.Path)
 	// 目标未变化时不能清空 Loading 后只写同值信号：信号相等不会触发 NewAsync 重新拉取，
 	// 面板会永远停在“正在加载预览…/正在读取详细信息…”。
 	sameDetail := m.detailTargetSig.Peek() == entry.Path
@@ -492,6 +500,7 @@ func (m *filesModel) setDetail(entry app.FileEntry) {
 }
 
 func (m *filesModel) clearDetail() {
+	m.cursorPathSig.Set("")
 	m.detailEntry = app.FileEntry{}
 	m.detailPath = ""
 	m.detailTargetSig.Set("")

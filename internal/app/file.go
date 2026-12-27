@@ -94,6 +94,7 @@ type FileService interface {
 	DeleteTrash(ctx context.Context, req TrashRequest) error
 	EmptyTrash(ctx context.Context) error
 	Preview(ctx context.Context, filePath string) (FilePreview, error)
+	OriginalImage(ctx context.Context, filePath string, sizeBytes uint64) ([]byte, error)
 	FileStreamURL(ctx context.Context, entry FileEntry) (string, error)
 	OpenExternalFile(ctx context.Context, entry FileEntry) error
 }

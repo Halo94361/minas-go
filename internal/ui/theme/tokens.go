@@ -136,6 +136,7 @@ const (
 	FileDetailLabelWidth  float32 = 64
 	FileBreadcrumbMax     int     = 5
 	FileToolbarNavBasis   float32 = 360
+	FileViewerZoomLabelW  float32 = 56
 	FileListPageSize      int     = 200
 	FileTrashPageSize     int     = 200
 	FileLongPressDuration         = AlbumLongPressDuration

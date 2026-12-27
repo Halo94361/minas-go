@@ -106,6 +106,14 @@ func (m *workspaceShotMock) Preview(ctx context.Context, filePath string) (app.F
 	return m.files.Preview(ctx, filePath)
 }
 
+func (m *workspaceShotMock) OriginalImage(ctx context.Context, filePath string, sizeBytes uint64) ([]byte, error) {
+	base := filepath.Base(filePath)
+	if strings.HasSuffix(base, ".jpg") {
+		return renderLandscapeArt("original-"+base, 1920, 1200), nil
+	}
+	return m.files.OriginalImage(ctx, filePath, sizeBytes)
+}
+
 func (m *workspaceShotMock) FileStreamURL(ctx context.Context, entry app.FileEntry) (string, error) {
 	return m.files.FileStreamURL(ctx, entry)
 }

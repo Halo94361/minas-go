@@ -31,7 +31,7 @@ func (sh *Shell) filesDetailPanel(m *filesModel) {
 				ui.Text(func() string { return m.detailSig.Get().Entry.Name }).
 					Style(style.FontSize(theme.FontSubtitle), theme.EmphasisWeight(style.Bold), style.TextColor(style.Palette.Text)).
 					Tooltip(func() string { return m.detailSig.Get().Entry.Name })
-				filesPreviewBox(m)
+				sh.filesPreviewBox(m)
 				ui.Show(func() bool { return m.detailSig.Get().Loading }, func() {
 					ui.Text("正在读取详细信息…").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
 				})
@@ -49,7 +49,7 @@ func (sh *Shell) filesDetailPanel(m *filesModel) {
 	}, sh.cardGlassOptions()...).Style(style.Height(style.Fill), style.MinHeight(0))
 }
 
-func filesPreviewBox(m *filesModel) {
+func (sh *Shell) filesPreviewBox(m *filesModel) {
 	ui.Show(func() bool { return m.previewSig.Get().Loading }, func() {
 		ui.Box().Style(
 			style.Width(style.Fill), style.Height(theme.FilePreviewHeight),
@@ -74,7 +74,11 @@ func filesPreviewBox(m *filesModel) {
 			style.Width(style.Fill), style.Height(theme.FilePreviewHeight),
 			style.Radius(theme.RadiusMedium), style.Background(theme.ThumbPlaceholder),
 			style.Overflow(style.Clip),
-		).Children(func() {
+		).Tooltip("双击打开图片查看器").OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 {
+				sh.openFileImageViewer(m, m.detailSig.Peek().Entry)
+			}
+		}).Children(func() {
 			ui.Image(func() ui.ImageSource {
 				p := m.previewSig.Get()
 				if p.Bitmap == nil {
@@ -205,6 +209,11 @@ func filesDetailActions(sh *Shell, m *filesModel) {
 							sh.fileOpenExternal(entry)
 						}
 					})
+				})
+			})
+			ui.Show(func() bool { return isImageFileEntry(m.detailSig.Get().Entry) }, func() {
+				components.SecondaryButton("大图查看", func() {
+					sh.openFileImageViewer(m, m.detailSig.Peek().Entry)
 				})
 			})
 			components.SecondaryButton("重命名", func() {

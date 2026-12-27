@@ -70,7 +70,8 @@ func (sh *Shell) fileRow(m *filesModel, entry app.FileEntry) {
 		}
 		return m.detailSig.Get().Entry.Path == e.Path
 	}
-	ui.Row().Role(ui.RoleButton).Label(e.Name).Tooltip(e.Name).Style(
+	var rowEl ui.Element
+	rowEl = ui.Row().Role(ui.RoleButton).Label(e.Name).Tooltip(e.Name).Style(
 		style.Width(style.Fill),
 		style.Height(theme.FileRowHeight),
 		style.Padding(0, theme.Space3),
@@ -108,6 +109,10 @@ func (sh *Shell) fileRow(m *filesModel, entry app.FileEntry) {
 			return
 		}
 		sh.fileHandleEntryClick(m, e)
+	}).OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 && isImageFileEntry(e) && !m.selectMode.Peek() {
+			sh.openFileImageViewer(m, e)
+		}
 	}).PopoverMenu(func(menu *ui.Menu) {
 		sh.fileContextMenu(m, menu, e)
 	}).Children(func() {
@@ -133,6 +138,11 @@ func (sh *Shell) fileRow(m *filesModel, entry app.FileEntry) {
 		fileListCell(func() {
 			ui.Text(fileEntryMarks(e)).Style(style.FontSize(theme.FontCaption), style.SingleLine(true), style.TextColor(style.Palette.TextMuted))
 		})
+	})
+	ui.Watch(func() string { return m.revealPathSig.Get() }, func(p, _ string) {
+		if p != "" && p == e.Path {
+			rowEl.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+		}
 	})
 }
 
@@ -236,7 +246,8 @@ func (sh *Shell) fileCard(m *filesModel, entry app.FileEntry) {
 		}
 		return m.detailSig.Get().Entry.Path == e.Path
 	}
-	ui.Column().Role(ui.RoleButton).Label(e.Name).Tooltip(e.Name).Style(
+	var cardEl ui.Element
+	cardEl = ui.Column().Role(ui.RoleButton).Label(e.Name).Tooltip(e.Name).Style(
 		style.Width(theme.FileGridCardMinWidth),
 		style.Basis(theme.FileGridCardMinWidth),
 		style.MinWidth(theme.FileGridCardMinWidth),
@@ -277,6 +288,10 @@ func (sh *Shell) fileCard(m *filesModel, entry app.FileEntry) {
 			return
 		}
 		sh.fileHandleEntryClick(m, e)
+	}).OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 && ev.Clicks == 2 && isImageFileEntry(e) && !m.selectMode.Peek() {
+			sh.openFileImageViewer(m, e)
+		}
 	}).PopoverMenu(func(menu *ui.Menu) {
 		sh.fileContextMenu(m, menu, e)
 	}).Children(func() {
@@ -307,5 +322,10 @@ func (sh *Shell) fileCard(m *filesModel, entry app.FileEntry) {
 			ui.Box().Style(style.Grow(1))
 			ui.Text(fileDateLabel(e.ModifiedMillis, e.ModifiedAt)).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
 		})
+	})
+	ui.Watch(func() string { return m.revealPathSig.Get() }, func(p, _ string) {
+		if p != "" && p == e.Path {
+			cardEl.ScrollIntoView(ui.ScrollIntoViewOptions{NearestContainer: true})
+		}
 	})
 }
