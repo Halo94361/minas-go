@@ -12,6 +12,8 @@
 - 项目级技能：`.agents/skills/mygo-*` 提供 MyGo 用法、组件、桌面、Web、插件、动效与绘制指引。
 - 当前阶段：M1 应用外壳与概览、M2 相册核心链路（时间线、缩略图网格、照片查看器）已完成；后续推进 M3 文件与传输或 M5 插件与迅雷（衔接说明见 `docs/开发计划.md`）。
 
+`README.md` 保存项目简介、mock 界面预览截图、主要功能、运行环境、依赖准备、编译构建、首次配置运行、测试与许可证说明以及进度表。修改界面布局或功能后同步检查 README 对应章节与截图是否过时；`docs/screenshots/` 下的截图由 `internal/ui/views/readme_screenshots_test.go` 中的合成 mock 数据生成（测试默认跳过，PowerShell 设置 `$env:MINAS_SCREENSHOT_DIR = "docs/screenshots"` 后执行 `go test ./internal/ui/views -run TestGenerateReadmeScreenshots -count=1 -v` 重新生成，相对路径按仓库根目录解析，本地 `fonts/` 有 MiSans 时中文显示最佳）。截图与文档一律使用合成数据，不截真实照片流。
+
 ## 常用命令
 
 代码落地后使用以下命令验证：
