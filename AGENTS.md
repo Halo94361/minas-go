@@ -10,7 +10,8 @@
 - 模块路径：`minas-go`。创建 `go.mod` 后，包引用使用 `minas-go/internal/...` 的完整路径。
 - 本机环境：Windows，Git Bash，Go 1.27.5，Git 身份已配置。
 - 项目级技能：`.agents/skills/mygo-*` 提供 MyGo 用法、组件、桌面、Web、插件、动效与绘制指引。
-- 当前阶段：M1 应用外壳与概览、M2 相册核心链路（时间线、缩略图网格、照片查看器）已完成；后续推进 M3 文件与传输或 M5 插件与迅雷（衔接说明见 `docs/开发计划.md`）。
+- 当前阶段：M1 应用外壳与概览、M2 相册核心链路（时间线、缩略图网格、照片查看器）已完成；当前推进 M3 文件与传输；后续 M5 影视墙与插件（通用 Web 宿主与本地代理、影视墙独立侧边栏入口与播放桥接、迅雷与百度网盘插件），衔接说明见 `docs/开发计划.md`。
+- 界面导航固定为七个入口：概览、相册、文件、影视墙、任务、插件、设置。影视墙页面由设备提供并通过 Web 视图加载，播放走本地媒体流代理与本机原生播放器；插件页只管理迅雷与百度网盘两个插件，应用中心、插件市场与摄像头入口不纳入当前版本。
 
 `README.md` 保存项目简介、mock 界面预览截图、主要功能、运行环境、依赖准备、编译构建、首次配置运行、测试与许可证说明以及进度表。修改界面布局或功能后同步检查 README 对应章节与截图是否过时；`docs/screenshots/` 下的截图由 `internal/ui/views/readme_screenshots_test.go` 中的合成 mock 数据生成（测试默认跳过，PowerShell 设置 `$env:MINAS_SCREENSHOT_DIR = "docs/screenshots"` 后执行 `go test ./internal/ui/views -run TestGenerateReadmeScreenshots -count=1 -v` 重新生成，相对路径按仓库根目录解析，本地 `fonts/` 有 MiSans 时中文显示最佳）。截图与文档一律使用合成数据，不截真实照片流。
 
@@ -45,7 +46,7 @@ internal/config/     配置结构、路径计算、日志初始化
 internal/ui/         MyGo 窗口、页面、状态、主题与组件封装
   components/        CrychicUI 组件封装
   theme/             颜色、间距、圆角与字号常量
-  views/             相册、文件、任务、插件、设置等页面
+  views/             相册、文件、影视墙、任务、插件、设置等页面
 docs/                需求清单、协议说明与设计文档
 ```
 
@@ -99,13 +100,15 @@ cmd/minas-go  ->  internal/ui  ->  internal/app  ->  internal/nas
 - 设备状态更新由 app 层合并后通过事件通道推送，单次业务响应触发的刷新按设备状态事件处理。
 - 长列表使用分页 token，页面滚动按需加载。
 
-### 插件页面
+### Web 宿主（影视墙与插件）
 
-- 插件页面通过 `internal/nas` 的本地反向代理提供，代理在本地随机端口监听并使用随机路径前缀。
-- 访问设备插件页时终结 mTLS，调用 `plugincenter/get_access_token` 获取 `data.data.token`，向 `/plugin/*` 与 `/cgi-bin/*` 注入 `Authorization` 与 `Cookie: token=<token>`。遇到 401 或 403 时刷新令牌并重试一次。
-- 代理向插件页面注入 shim，将 `window.parent.postMessage` 的 `xunleiAuthorize`、`getDeviceInfo` 等命令转发到本地 app 接口。
+- 设备页面地址通过 `plugincenter/get_app_list` 获取：影视墙取「影视」条目（资源路径 `/plugin/<uid>/mediacenter/...`），插件页取迅雷与百度网盘条目（`/plugin/<uid>/<key>/...`）。设备返回地址中的 `localhost` 替换为设备局域网地址。
+- 设备页面通过 `internal/nas` 的本地反向代理访问，代理在 `127.0.0.1` 随机端口监听并使用随机路径前缀。
+- 访问设备页面时终结 mTLS，调用 `plugincenter/get_access_token` 获取 `data.data.token`，向 `/plugin/*`、`/mediacenter/*` 与 `/cgi-bin/*` 注入 `Authorization` 与 `Cookie: token=<token>`。遇到 401 或 403 时刷新令牌并重试一次。
+- 代理向页面注入 shim，将 `window.parent.postMessage` 的 `xunleiAuthorize`、`getDeviceInfo`、`openvideo`、`openMediaDir` 等命令转发到本地 app 接口；命令按页面来源校验后再处理。
 - 迅雷 OAuth 授权链接中的 `redirect_uri` 为 `http://xiaomi.station.local`。代理拦截该地址的回调请求，取出 `code`，通过事件通知 UI 与插件页面，并返回关闭提示页。
-- 页面脚本与插件静态资源在运行时从设备获取，仓库保存代理、令牌注入与回调处理代码。
+- 影视墙页面的 `openvideo` 指令包含播放列表与当前索引；客户端把视频路径注册到本地 `MediaProxy`（WebDAV Range 流），使用本机原生播放器播放并由 PC 端 Media Foundation 与 DXVA 硬件解码。播放列表切换、字幕与最近观看上报在 M6 接入。
+- 插件页只包含迅雷与百度网盘；应用中心、插件市场、插件安装卸载管理与摄像头入口不纳入当前版本。
 - 迅雷、百度网盘的第三方 OAuth 跳转由插件页面发起，客户端负责回调地址拦截与授权结果回传。
 
 ### 日志与路径
@@ -144,7 +147,7 @@ cmd/minas-go  ->  internal/ui  ->  internal/app  ->  internal/nas
 - 强调色软按钮与选中胶囊（`SoftButton`、`FilterPill` 选中态、`StaticPill` accent 态与设置页 `modeButton`）统一引用 `theme.AccentPillBg`/`AccentPillHoverBg`/`AccentPillText`/`AccentPillBorder`：浅色模式为浅蓝实底加深蓝字，深色模式为深蓝实底加亮蓝字，文字与底色对比度不低于 4.5，替代早先半透明蓝底叠蓝字的低对比写法；`GlassAccentTintAlpha` 已移除。
 - CrychicUI 的视觉参数在 `theme` 与 `components` 内集中映射。
 - 页面进入时通过 app 服务加载数据并订阅事件，页面销毁时释放订阅与取消进行中的请求。
-- 插件页面使用 MyGo 的 Web 视图加载 app 层返回的本地代理地址，授权结果与设备信息通过 app 事件回传。
+- 影视墙与插件页面使用 MyGo 的 Web 视图加载 app 层返回的本地代理地址，授权结果、设备信息与播放指令通过 app 事件与桥接层回传。
 - 界面测试使用 MyGo 的无窗口视图测试能力（`ui.NewTester`），覆盖关键页面的状态变化与交互流程。
 - 需要驱动真实窗口做端到端验证时，使用 MyGo 官方自动化插件（`cmd/minas-go/automation_e2e.go` 以 `//go:build e2e` 条件编译导入 `github.com/egoist/mygo/plugins/automation`；正式构建默认不含 `e2e` 标签，若额外指定 `mygo_noinspector` 标签插件同样被排除）：临时以 `go build -tags e2e` 构建副本，设置 `MINAS_DATA_DIR` 指向临时数据目录与 `MYGO_AUTOMATION` 指向临时 socket，用 `go run github.com/egoist/mygo/plugins/automation/cmd/mygo-automation` 的 `open --socket`、`press`、`wait --text`、`screenshot` 驱动；优先使用 `press`（无障碍动作，无需窗口焦点与屏幕坐标），不调用系统 `SetCursorPos`/`mouse_event` 移动用户鼠标；会话缓存可通过仅对 CLI 进程覆盖 `LOCALAPPDATA` 指向临时目录来隔离，应用进程保留真实 `LOCALAPPDATA` 以读取证书目录。验证结束后清理临时目录、脚本与截图。
 
