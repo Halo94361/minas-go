@@ -188,9 +188,9 @@ func TestShellOverview(t *testing.T) {
 		t.Fatalf("点击文件导航失败: %v", err)
 	}
 	tt.Frame()
-	for _, text := range []string{"文件", "该模块在后续里程碑接入"} {
+	for _, text := range []string{"文件", "文件服务未初始化"} {
 		if !tt.HasText(text) {
-			t.Errorf("占位页缺少文本 %q，当前文本: %q", text, tt.Texts())
+			t.Errorf("文件页缺少文本 %q，当前文本: %q", text, tt.Texts())
 		}
 	}
 }

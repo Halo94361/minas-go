@@ -10,10 +10,10 @@
 - 模块路径：`minas-go`。创建 `go.mod` 后，包引用使用 `minas-go/internal/...` 的完整路径。
 - 本机环境：Windows，Git Bash，Go 1.27.5，Git 身份已配置。
 - 项目级技能：`.agents/skills/mygo-*` 提供 MyGo 用法、组件、桌面、Web、插件、动效与绘制指引。
-- 当前阶段：M1 应用外壳与概览、M2 相册核心链路（时间线、缩略图网格、照片查看器）已完成；当前推进 M3 文件与传输；后续 M5 影视墙与插件（通用 Web 宿主与本地代理、影视墙独立侧边栏入口与播放桥接、迅雷与百度网盘插件），衔接说明见 `docs/开发计划.md`。
+- 当前阶段：M1 应用外壳与概览、M2 相册核心链路（时间线、缩略图网格、照片查看器）已完成；M3 文件与传输主体（目录浏览、排序、详情预览、上传下载队列、文件操作、回收站与任务页）已完成，搜索、收藏、最近打开、拖拽上传与文件夹上传等待补；后续 M5 影视墙与插件（通用 Web 宿主与本地代理、影视墙独立侧边栏入口与播放桥接、迅雷与百度网盘插件），衔接说明见 `docs/开发计划.md`。
 - 界面导航固定为七个入口：概览、相册、文件、影视墙、任务、插件、设置。影视墙页面由设备提供并通过 Web 视图加载，播放走本地媒体流代理与本机原生播放器；插件页只管理迅雷与百度网盘两个插件，应用中心、插件市场与摄像头入口不纳入当前版本。
 
-`README.md` 保存项目简介、mock 界面预览截图、主要功能、运行环境、依赖准备、编译构建、首次配置运行、测试与许可证说明以及进度表。修改界面布局或功能后同步检查 README 对应章节与截图是否过时；`docs/screenshots/` 下的截图由 `internal/ui/views/readme_screenshots_test.go` 中的合成 mock 数据生成（测试默认跳过，PowerShell 设置 `$env:MINAS_SCREENSHOT_DIR = "docs/screenshots"` 后执行 `go test ./internal/ui/views -run TestGenerateReadmeScreenshots -count=1 -v` 重新生成，相对路径按仓库根目录解析，本地 `fonts/` 有 MiSans 时中文显示最佳）。截图与文档一律使用合成数据，不截真实照片流。
+`README.md` 保存项目简介、mock 界面预览截图、主要功能、运行环境、依赖准备、编译构建、首次配置运行、测试与许可证说明以及进度表。修改界面布局或功能后同步检查 README 对应章节与截图是否过时；`docs/screenshots/` 下的截图由 `internal/ui/views/readme_screenshots_test.go` 中的合成 mock 数据生成（界面测试与截图统一使用 mock 后端，不连接真实设备；测试默认跳过，PowerShell 设置 `$env:MINAS_SCREENSHOT_DIR = "docs/screenshots"` 后执行 `go test ./internal/ui/views -run TestGenerateReadmeScreenshots -count=1 -v` 重新生成，相对路径按仓库根目录解析，本地 `fonts/` 有 MiSans 时中文显示最佳）。截图与文档一律使用合成数据，不截真实照片流。
 
 ## 常用命令
 
@@ -114,7 +114,7 @@ cmd/minas-go  ->  internal/ui  ->  internal/app  ->  internal/nas
 ### 日志与路径
 
 - 程序采用便携模式，运行数据根目录位于可执行文件同级目录（`os.Executable()` 所在目录）；环境变量 `MINAS_DATA_DIR` 用于开发与测试覆盖该目录。
-- 配置写 `<数据目录>/config.json`，缓存写 `<数据目录>/cache/`，日志写 `<数据目录>/logs/`。
+- 配置写 `<数据目录>/config.json`，本地传输队列写 `<数据目录>/tasks.json`，缓存写 `<数据目录>/cache/`，日志写 `<数据目录>/logs/`。
 - 日志字段包含时间、级别、方法、路径、耗时、错误码与脱敏标识。
 - 日志脱敏覆盖 token、Cookie、Authorization、证书内容、私钥与设备 UID 的中间片段。
 - 测试使用 `t.TempDir()` 创建临时数据目录与配置目录。
@@ -122,6 +122,7 @@ cmd/minas-go  ->  internal/ui  ->  internal/app  ->  internal/nas
 ## 前端实现约定
 
 - 页面位于 `internal/ui/views`，按相册、文件、任务、插件、设置拆分。
+- 右侧应用区统一按 12 列网格定位（`components.PageGrid`、`PageGridFill`、`GridCell`、`GridCellDynamic`）：工具栏、主内容、详情等区域分别占据完整网格单元，横平竖直；页面内容放在 `components.Panel` 底层卡片内，不在没有底部卡片的裸区域堆叠元素；功能按钮通过 `components.ToolGroup` 按用途分区（操作、位置、排序、显示、视图、选择、批量操作）；列表表头与数据行共用同一套 CSS Grid 列轨道（`style.Columns` + `style.Tracks` 固定列宽），保证不同条目横向列对齐。
 - 视图按 MyGo 的状态驱动方式编写：视图函数声明布局与组件，MyGo signal 驱动更新，事件回调调用 app 接口或更新 signal。
 - 可复用组件位于 `internal/ui/components`，对外暴露项目内的组件 API，内部调用 CrychicUI。页面通过组件封装实现按钮、输入框、列表、弹窗与提示。
 - 设计 tokens 位于 `internal/ui/theme/tokens.go` 与 `theme.go`，覆盖字号、间距、圆角、布局尺寸、颜色与玻璃参数。字号从 `FontBase` 派生，间距使用 4 DIP 刻度；页面与组件引用 token，不写散装字号与间距字面量。
@@ -149,7 +150,7 @@ cmd/minas-go  ->  internal/ui  ->  internal/app  ->  internal/nas
 - 页面进入时通过 app 服务加载数据并订阅事件，页面销毁时释放订阅与取消进行中的请求。
 - 影视墙与插件页面使用 MyGo 的 Web 视图加载 app 层返回的本地代理地址，授权结果、设备信息与播放指令通过 app 事件与桥接层回传。
 - 界面测试使用 MyGo 的无窗口视图测试能力（`ui.NewTester`），覆盖关键页面的状态变化与交互流程。
-- 需要驱动真实窗口做端到端验证时，使用 MyGo 官方自动化插件（`cmd/minas-go/automation_e2e.go` 以 `//go:build e2e` 条件编译导入 `github.com/egoist/mygo/plugins/automation`；正式构建默认不含 `e2e` 标签，若额外指定 `mygo_noinspector` 标签插件同样被排除）：临时以 `go build -tags e2e` 构建副本，设置 `MINAS_DATA_DIR` 指向临时数据目录与 `MYGO_AUTOMATION` 指向临时 socket，用 `go run github.com/egoist/mygo/plugins/automation/cmd/mygo-automation` 的 `open --socket`、`press`、`wait --text`、`screenshot` 驱动；优先使用 `press`（无障碍动作，无需窗口焦点与屏幕坐标），不调用系统 `SetCursorPos`/`mouse_event` 移动用户鼠标；会话缓存可通过仅对 CLI 进程覆盖 `LOCALAPPDATA` 指向临时目录来隔离，应用进程保留真实 `LOCALAPPDATA` 以读取证书目录。验证结束后清理临时目录、脚本与截图。
+- 自动化测试统一使用 mock 后端与合成数据，不连接真实设备环境。真实设备验证由用户在本地手动进行；删除、覆盖写入、清空回收站等高危操作不做自动化验证，其界面流程通过 mock 后端测试覆盖。界面测试使用 MyGo 无窗口视图测试能力（`ui.NewTester`）与 mock service；渲染截图同样使用 mock 数据。不要调用系统 `SetCursorPos`/`mouse_event` 操作用户物理鼠标。
 
 ## 资源与数据边界
 

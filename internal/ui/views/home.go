@@ -31,6 +31,8 @@ type Shell struct {
 	service           app.DashboardService
 	albumService      app.AlbumService
 	accessService     app.AccessService
+	fileService       app.FileService
+	transferService   app.TransferService
 	appearanceService app.AppearanceService
 	appearance        *ui.Signal[app.AppearanceSettings]
 	page              *ui.Signal[string]
@@ -39,6 +41,7 @@ type Shell struct {
 	localFontsLoaded  bool
 
 	albumModel      *albumModel
+	filesModel      *filesModel
 	thumbBms        map[string]*ui.Bitmap
 	thumbBmOrder    []string
 	viewerOpen      *ui.Signal[bool]
@@ -75,6 +78,12 @@ func NewShell(service app.DashboardService, appearanceServices ...app.Appearance
 	}
 	if accessService, ok := service.(app.AccessService); ok {
 		sh.accessService = accessService
+	}
+	if fileService, ok := service.(app.FileService); ok {
+		sh.fileService = fileService
+	}
+	if transferService, ok := service.(app.TransferService); ok {
+		sh.transferService = transferService
 	}
 	return sh
 }
@@ -230,7 +239,11 @@ func (sh *Shell) Home() {
 				ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinWidth(0), style.MinHeight(0), style.Height(style.Fill)).Children(func() {
 					ui.Show(func() bool { return sh.page.Get() == "overview" }, sh.overview, func() {
 						ui.Show(func() bool { return sh.page.Get() == "album" }, sh.album, func() {
-							ui.Show(func() bool { return sh.page.Get() == "settings" }, sh.settings, sh.placeholder)
+							ui.Show(func() bool { return sh.page.Get() == "files" }, sh.files, func() {
+								ui.Show(func() bool { return sh.page.Get() == "tasks" }, sh.tasks, func() {
+									ui.Show(func() bool { return sh.page.Get() == "settings" }, sh.settings, sh.placeholder)
+								})
+							})
 						})
 					})
 				})

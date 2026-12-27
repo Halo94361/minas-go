@@ -123,6 +123,33 @@ const (
 	ThumbBadgePaddingH     float32 = 6
 	SelectCheckStrokeWidth float32 = 2
 
+	FileRowHeight         float32 = 48
+	FileIconSize          float32 = 32
+	FileHeaderHeight      float32 = 30
+	FilePreviewHeight     float32 = 200
+	FileGridCardWidth     float32 = 180
+	FileGridCardHeight    float32 = 148
+	FileGridCoverHeight   float32 = 100
+	FileBreadcrumbMax     int     = 5
+	FileListPageSize      int     = 200
+	FileTrashPageSize     int     = 200
+	FileLongPressDuration         = AlbumLongPressDuration
+
+	// 右侧应用区统一采用 12 列页面网格。
+	PageGridColumns = 12
+	PageGridGap     = Space3
+
+	// 文件页网格区域占比。
+	FileMainSpan   = 8
+	FileDetailSpan = 4
+
+	// 文件列表固定列宽，表头与所有行共用同一套轨道定义以保证纵向对齐。
+	FileColCheck float32 = 24
+	FileColType  float32 = 56
+	FileColSize  float32 = 104
+	FileColTime  float32 = 152
+	FileColFlags float32 = 96
+
 	AlbumGroupPreviewCount int     = 12
 	AlbumCardWidth         float32 = 208
 	AlbumCardCoverHeight   float32 = 120
