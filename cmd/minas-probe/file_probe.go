@@ -254,8 +254,8 @@ func runFileProbe(ctx context.Context, client *nas.Client) *fileProbeReport {
 				{
 					"trash_id": []any{trashID},
 					"type":     "filemgr",
-					"page":     map[string]any{"size": 5, "token": ""},
-					"order":    map[string]any{},
+					"page":     map[string]any{"size": 500, "token": ""},
+					"order":    map[string]any{"basis": "deleted_time", "desc": true},
 				},
 				{
 					"trash_id": trashID,
