@@ -1,0 +1,189 @@
+# AGENTS.md
+
+本文件约定 minas-go 仓库的技术边界、目录结构、编码方式与提交规则。所有改动按此执行。
+
+## 项目概况
+
+- 项目：面向用户本人智能存储设备的 Go 桌面客户端。
+- 技术栈：Go 1.27.3 及以上、MyGo 原生 UI、CrychicUI 组件库，纯 Go 构建，单可执行文件发布。
+- 网络范围：客户端只访问局域网设备地址；小米云账号登录、SSO、小米云接口、P2P 信令与远程中转不纳入项目范围。
+- 模块路径：`minas-go`。创建 `go.mod` 后，包引用使用 `minas-go/internal/...` 的完整路径。
+- 本机环境：Windows，Git Bash，Go 1.27.5，Git 身份已配置。
+- 项目级技能：`.agents/skills/mygo-*` 提供 MyGo 用法、组件、桌面、Web、插件、动效与绘制指引。
+- 当前阶段：M1 应用外壳与概览、M2 相册核心链路（时间线、缩略图网格、照片查看器）已完成；后续推进 M3 文件与传输或 M5 插件与迅雷（衔接说明见 `docs/开发计划.md`）。
+
+## 常用命令
+
+代码落地后使用以下命令验证：
+
+```
+gofmt -l .
+go vet ./...
+go test ./...
+go build ./...
+go run ./cmd/minas-go
+go run ./cmd/minas-probe
+go build -o bin/minas-probe.exe ./cmd/minas-probe
+go build -ldflags "-H windowsgui" -o bin/minas-go.exe ./cmd/minas-go
+go tool mygo build
+```
+
+Windows 桌面可执行文件使用 `-ldflags "-H windowsgui"`，生成 GUI 子系统程序，启动时不创建控制台窗口。`go build ./...` 用于编译检查，产出可执行文件时使用带链接参数的构建命令。图标与窗口标题由 `scripts/build.ps1` 一键生成并构建；脚本通过 `scripts/genicon` 生成 SVG、PNG 与 `assets/icon.ico`，再通过 `go tool rsrc` 生成 `cmd/minas-go/icon_windows_amd64.syso`，`go build` 会自动链接同包目录下的 `.syso` 文件，`.syso` 本身已被 `.gitignore` 忽略。
+
+`go.mod` 通过 `tool github.com/egoist/mygo/cmd/mygo` 固定 MyGo 命令行工具版本。发布构建使用 `go tool mygo build`，界面调试使用 `go tool mygo dev`。
+
+## 目录结构
+
+```
+cmd/minas-go/        程序入口，加载配置、组装依赖并调用 ui.Run
+cmd/minas-probe/     局域网连通性验证与脱敏诊断命令
+internal/app/        UI 使用的接口、DTO、错误类型、事件与订阅
+internal/nas/        证书与 mTLS、LuCI、WebDAV、MQTT、缩略图缓存、插件代理
+internal/config/     配置结构、路径计算、日志初始化
+internal/ui/         MyGo 窗口、页面、状态、主题与组件封装
+  components/        CrychicUI 组件封装
+  theme/             颜色、间距、圆角与字号常量
+  views/             相册、文件、任务、插件、设置等页面
+docs/                需求清单、协议说明与设计文档
+```
+
+## 分层边界
+
+依赖方向固定为：
+
+```
+cmd/minas-go  ->  internal/ui  ->  internal/app  ->  internal/nas
+```
+
+- `internal/ui` 只导入 `internal/app` 提供的接口与类型。网络请求、证书读取、缓存读写和插件令牌由后端完成。
+- `internal/ui` 是唯一导入 MyGo 与 CrychicUI 的层级。`cmd/minas-go/main.go` 通过 `ui.Run(services)` 启动界面。
+- CrychicUI 的导入集中在 `internal/ui/components` 与 `internal/ui/theme`。页面文件导入这两层暴露的组件与主题常量，组件库升级或替换的影响范围限定在 `internal/ui`。
+- `internal/app` 定义 `DeviceService`、`AlbumService`、`FileService`、`TaskService`、`PluginService`、`SettingsService` 等接口，以及请求、响应、错误和事件类型。该层只依赖标准库与 `internal/nas`。
+- `internal/nas` 封装设备协议与传输细节，包含 LuCI 客户端、WebDAV 客户端、MQTT 客户端、mTLS 配置、证书热加载、缩略图缓存和插件反向代理。该层只依赖标准库与协议相关第三方库。
+- `internal/config` 提供配置加载、路径计算与日志构造，供入口和后端使用。
+
+### 接口约定
+
+- app 层方法接收 `context.Context` 作为第一个参数，返回 `(结果, error)` 或 `error`。
+- 耗时操作提供取消能力。进度、任务状态和设备推送通过 app 层的订阅接口发送，订阅返回取消函数。
+- 后端错误转换为 app 层的结构化错误类型，包含 `Code`、`Message`、`Cause`。界面根据 `Code` 选择提示文案，日志保留原始错误链。
+- UI 层维护界面状态与 MyGo signal，后端维护设备连接、缓存与任务状态。页面卸载时调用订阅返回的取消函数。
+- 跨层传递的数据类型定义在 `internal/app`，后端原始响应结构保留在 `internal/nas` 内，由 app 层完成映射。
+- app 层接口按页面用例组织，例如获取相册时间线、列出目录、启动上传、读取任务列表、创建插件代理会话。
+
+## 后端实现约定
+
+### 设备连接
+
+- LuCI 基地址为 `https://<ip>:443/cgi-bin/luci/`，请求方法为 POST，请求与响应使用 JSON。响应统一解析为 `{code, result, data}`，`code == 0` 视为成功。
+- WebDAV 基地址为 `https://<ip>:5000/`，使用 Basic 认证。上传流程先写临时文件，调用 `filemgr/xxHashsum` 校验后通过 MOVE 落到目标路径。
+- MQTT 地址为 `wss://<ip>:443/mqtt`，使用客户端证书 mTLS，clientId 使用 `SmartStorage-<deviceUid>` 格式，用户名使用 `<uid>_<deviceUid>`，密码使用设备 token。
+- 固件与设备状态码、业务错误码在 `internal/nas` 与 `internal/app` 中集中定义，界面通过结构化错误读取。
+- 网络范围限定在局域网设备地址。建立连接前校验解析后的 IP 属于私有网段、链路本地或回环地址，公网地址终止连接。云账号登录、SSO、小米云接口、P2P 信令与远程中转不纳入实现。
+
+### 证书与 TLS
+
+- 证书目录默认为 `%LOCALAPPDATA%\minasCert`，开发测试可通过环境变量 `MINAS_CERT_DIR` 覆盖。
+- 读取 `*_cert.pem`、`*_private_key.pem` 与 `ca_chain.pem`，构建客户端证书与 CA 池。
+- 设备证书使用自定义 `VerifyPeerCertificate`，校验有效期与 CN 格式 `nas.<uid>.<sha1(did)>.0`，其中 `sha1(did)` 与当前设备标识对应。
+- TLS 的 `ServerName` 使用设备 CN，局域网连接地址与 SNI 分开配置。
+- 证书目录变化时重建 `http.Transport` 与 MQTT 拨号配置。证书文件由本机官方客户端维护，程序读取并热加载，续签与删除由官方客户端完成。
+
+### 缓存与并发
+
+- 缩略图缓存写入便携数据目录下的 `cache/thumb/`（默认在可执行文件同级 `cache/thumb/`），缓存键由 `mtime`、文件大小、路径与质量档位组成，算法使用 MD5 摘要。
+- 同一资源的并发请求合并为一次设备请求，结果广播给等待方。
+- 设备请求并发度默认限制在 3 到 4 路，列表与缩略图请求分别设置队列。
+- 设备状态更新由 app 层合并后通过事件通道推送，单次业务响应触发的刷新按设备状态事件处理。
+- 长列表使用分页 token，页面滚动按需加载。
+
+### 插件页面
+
+- 插件页面通过 `internal/nas` 的本地反向代理提供，代理在本地随机端口监听并使用随机路径前缀。
+- 访问设备插件页时终结 mTLS，调用 `plugincenter/get_access_token` 获取 `data.data.token`，向 `/plugin/*` 与 `/cgi-bin/*` 注入 `Authorization` 与 `Cookie: token=<token>`。遇到 401 或 403 时刷新令牌并重试一次。
+- 代理向插件页面注入 shim，将 `window.parent.postMessage` 的 `xunleiAuthorize`、`getDeviceInfo` 等命令转发到本地 app 接口。
+- 迅雷 OAuth 授权链接中的 `redirect_uri` 为 `http://xiaomi.station.local`。代理拦截该地址的回调请求，取出 `code`，通过事件通知 UI 与插件页面，并返回关闭提示页。
+- 页面脚本与插件静态资源在运行时从设备获取，仓库保存代理、令牌注入与回调处理代码。
+- 迅雷、百度网盘的第三方 OAuth 跳转由插件页面发起，客户端负责回调地址拦截与授权结果回传。
+
+### 日志与路径
+
+- 程序采用便携模式，运行数据根目录位于可执行文件同级目录（`os.Executable()` 所在目录）；环境变量 `MINAS_DATA_DIR` 用于开发与测试覆盖该目录。
+- 配置写 `<数据目录>/config.json`，缓存写 `<数据目录>/cache/`，日志写 `<数据目录>/logs/`。
+- 日志字段包含时间、级别、方法、路径、耗时、错误码与脱敏标识。
+- 日志脱敏覆盖 token、Cookie、Authorization、证书内容、私钥与设备 UID 的中间片段。
+- 测试使用 `t.TempDir()` 创建临时数据目录与配置目录。
+
+## 前端实现约定
+
+- 页面位于 `internal/ui/views`，按相册、文件、任务、插件、设置拆分。
+- 视图按 MyGo 的状态驱动方式编写：视图函数声明布局与组件，MyGo signal 驱动更新，事件回调调用 app 接口或更新 signal。
+- 可复用组件位于 `internal/ui/components`，对外暴露项目内的组件 API，内部调用 CrychicUI。页面通过组件封装实现按钮、输入框、列表、弹窗与提示。
+- 设计 tokens 位于 `internal/ui/theme/tokens.go` 与 `theme.go`，覆盖字号、间距、圆角、布局尺寸、颜色与玻璃参数。字号从 `FontBase` 派生，间距使用 4 DIP 刻度；页面与组件引用 token，不写散装字号与间距字面量。
+- 全局界面缩放使用 `ui.Context.SetZoom`，布局继续按 token 派生；按钮与标签使用内边距或最小高度，由内容撑开。
+- 毛玻璃分层使用：主窗口通过 `WindowOptions.Vibrancy` 使用系统 Acrylic 材质；侧栏与卡片通过 `components` 内的 `frostedGlass` 材质叠加 `plugins/glass` 的纯模糊（`glass.Blur`）与 `theme` 色调，边框由元素自身的 `BorderWidthThin` 与 `CardBorder` 绘制，使模糊、色调与边框共享同一圆角；`HostBackdropBrush` 双窗口方案保留给非激活浮窗需求。
+- 窗口背景由 `components.Backdrop` 按 `config.json` 中的 `appearance` 配置绘制，支持极光光晕、系统壁纸、自定义图片与纯色四种模式；图片与光晕层之上铺全屏 `glass.Blur` 基础模糊层，再叠顶部 `wash` 色调遮罩，使侧栏外缝与面板间隙同样呈现磨砂底面；侧栏、底部 `GlassBar` 状态栏与信息卡片共用 `CardOpacity` 与 `BlurRadius` 材质参数；外观参数通过 `app.AppearanceService` 读写，设置页提供实时预览与持久化，壁纸图片由后端解码后经 `ui.NewAsync` 异步加载并在 `WatchFunc` 的 `apply`（主线程）中写入 `bmSrc` 信号，`ui.Image(bmSrc)` 直接绑定信号并配 `ContentTransition` 过渡；图片控件禁止绑定一次性的 `bitmap.Peek()` 放在静态 `ui.Show` 分支里（`Show` 条件从 false 变 true 后不再重跑，换图会停留在旧位图），壁纸组件的回归测试 `backdrop_test.go` 用纯 CPU 渲染像素断言不换模式只换路径时颜色从红变蓝。`applyWallpaper` 在路径非空时同步把背景模式切到 `BackgroundImage`，浏览选图与手动应用图片后立即生效。
+- 监控与信息展示类卡片使用 `components` 中的静态卡片容器（`SummaryCard`、`InfoCard`、`Panel` 等），鼠标悬停保持原位；悬停位移反馈只用于带点击跳转行为的卡片。`InfoCard` 横向键值项使用等宽列（`Grow(1)` 搭配 `Basis(0)`）并统一左对齐，列间距固定 `theme.Space4`，末项不靠右对齐。
+- 毛玻璃卡片（带 `Material` 图层）内的自绘曲线、圆环等内容在数据变化时重新调用 `Element.Draw(fn)` 触发 `dirtyPaint` 刷新材质图层缓存；`Element.Repaint()` 只设 `dirtyRedraw`，在材质图层下会复用旧缓存导致曲线不刷新。设备 `disk.hibernate` 字段表示硬盘休眠功能开关，局域网 HTTP 接口未提供盘片实时启停状态，界面以「休眠开关」标注并配 tooltip 说明。UPS 局域网状态只取 `get_device_status` 的 `ups.health` 与 `ups.status` 两个字段（官方主客户端的 UPS 健康检查同样只读这两个字段，并在 `status == "enable"` 且 `health != "health"` 时生成电池健康异常通知）；实测 `POST /system/get_ups_status` 在当前固件无论纯 mTLS、带插件 token、GET/POST 或官方 UA 均返回 403 空响应体（与未注册 LuCI 路径一致），局域网接口不提供电量百分比、电压或续航分钟数，界面以 tooltip 说明数据范围。存储池容量圆环使用自绘组件 `components/storage_donut.go`（双段极坐标圆弧加 `Draw` 刷新），不用 CrychicUI `chart.Donut`，避免其内部写死的 `FontWeight(Bold)` 中心文字脱离全局字重控制。
+- 应用显示名称统一取 `theme.AppName`（当前为 `MINAS`），窗口标题由 `ui.Run` 设置并调用 `Window.SetIcon` 设置运行时图标；内嵌图标位于 `internal/ui/brand`（SVG 与 PNG 通过 `//go:embed` 嵌入），源生成器位于 `scripts/genicon`（造型为左右并排复制同款的两块绿色竖向硬盘盘位：绿色托架 `#26A66B`、深绿把手槽 `#187A4C`、底部青色指示灯 `#5CF2EC`，两边颜色完全一致，全部由 `shapes` 数组统一渲染 SVG、PNG 与 ICO）；徽章等语义文字使用 `theme.DeltaColors` 定义的高对比配色（文字对比度不低于 4.5）；速率趋势图由 `components.ThroughputChart` 自绘坐标轴与面积曲线，横轴刻度数量由 `ChartMaxXTicks` 控制。
+- 界面字体由 `appearance.font_family`（字体族或逗号字体栈）、`appearance.font_weight`（100 到 900 的数值字重，0 规范化补 400，`app.NormalizeFontWeight` 统一收敛）与 `appearance.font_file`（外部字体文件路径）配置，默认栈为 `theme.DefaultFontStack`（MiSans 优先，回退 Noto Sans SC 与微软雅黑 UI）；启动时在 `SetThemes` 前扫描注册 `fonts/` 目录（程序同级、上级或当前目录下）的本地字体文件（同族多字重 MiSans 静态字体按字重面注册到同一字体族），`ui.RegisterFont` 统一在主线程调用；全局基础字重由 `Home` 根节点 `style.FontWeight` 继承下发给未显式设置字重的文本（`textStyleOf` 从叶子向上取最近字重）；实测本仓库 MiSans 静态与可变字体的内部 `wght` 轴坐标范围为 150~700（Light=250、Regular=330、Medium=380、Semibold=520、Bold=630、Heavy=700），`theme.MapFontWeightForStack(css, stack)` 在字体栈含 MiSans 时按分段线性锚点把标准 CSS 100~900 换算到该内部刻度（使 300/400/500/600/700 精确命中 250/330/380/520/630 字体面），其他字体保持标准 100~900；显式加粗的重点文字统一使用 `theme.EmphasisWeight(s.Bold)` 替代写死的 `FontWeight(Bold)`，先按 `目标 CSS 字重 + (基础 CSS 字重 - 400)` 计算偏移（收敛在 100~900）再经 `MapFontWeightForStack` 映射到字体坐标，`Home` 通过 `theme.SetBaseFontWeightSource` 注入 `(基础字重, 字体栈)` 响应式源，调细或调粗时正文与重点字同步变化；设置页「界面字体」面板提供细体(300)、常规(400)、中等(500)、半粗(600)、粗体(700) 按钮与实时字重预览行，并通过 `theme.BuildFontStack` 为单一字体补齐中文回退。
+- 全局主题模式由 `appearance.theme_mode` 配置，取值 `system`（跟随系统，默认）、`dark`、`light`；`Shell.Home` 的 `ui.Effect` 读取它并调用 `c.SetThemes` / `c.SetTheme` 作用于整个窗口，卡片、文字、弹窗、查看器统一跟随窗口 `Theme().Dark`（查看器配色板由 `theme.ResolveViewerPalette(dark)` 提供）；设置页「主题模式」面板与查看器顶栏「主题: …」按钮修改并持久化同一个 `appearance.ThemeMode`，两边保持同步。
+- 主窗口尺寸与位置通过 `mygo.App.SetWindowStateStore` 与 `WindowOptions.StateKey`（值为 `"main"`）记忆，适配器在 `internal/ui/window_state.go`，持久化到便携 `config.json` 的 `window_states` 字段；`app` 层读写窗口状态时持 `configMu` 锁并合并写回，保留设备与外观字段，MyGo 负责屏幕可见范围校验。
+- 概览局域网快捷访问通过 `app.AccessService`（`AccessInfo`、`OpenSMB`）提供：SMB 地址只取后端校验过的局域网 IP 字面量构造 `\\<ip>`，用 `explorer.exe` 打开；WebDAV 凭据由 `get_pool_info` 提供，密码在界面默认掩码显示并支持显隐与复制；剪贴板写入统一走 `ui.Current().WriteClipboard`。
+- MyGo `Async.Get()` 在请求失败时会抛出异常交给上层 `ui.Errored` 边界，未捕获时导致程序 panic；网格缩略图与查看器等需要容错展示的后台异步统一让 `fetch` 返回带 `ErrText` 字段的结果结构并保持 `error` 返回 `nil`，通过 `ui.WatchFunc` 的 `apply` 在主线程更新信号。`WatchFunc` 的 `compute` 只读、`apply` 里写信号；切片状态信号使用 `ui.NewSignalFunc` 搭配 `slices.Equal` 或自定义相等函数。
+- 相册列表使用 `ui.List` 配合 `.Header(fn)` 吸顶分组头与按天分块的 `albumRow`（字段全部可比较，`Version` 随当天照片加载递增，行内容变化时 MyGo 自动重制该行并触发行内 `ui.OnCleanup`）。后台请求调度在 `c.After` 定时器回调里进行，缩略图 `ui.Image` 绑定 `*ui.Signal[ui.ImageSource]`。
+- 相册页先展示相册选择页（`inAlbumSig` 为 `false` 时渲染 `album_picker.go` 的分组封面卡片），点选相册后 `m.enterAlbum(uuid, name)` 设置 `albumUUID` 并加载该相册时间线，工具栏「返回」或切回相册标签页调用 `m.showAlbumPicker()` 返回选择页；时间线、照片列表与批次拉取统一经 `m.filter()` 传递当前相册 `UUID`（默认 `"1"`）。相册选择页用 `app.AlbumService.Albums` 获取 `AlbumSummary`，按 `buildAlbumPickerGroups` 分成系统、我的、备份、人物、旅行、智能分类等顶层分组，超过 `theme.AlbumGroupPreviewCount`（12 个）的分组先展示前 12 张封面卡并提供「展开全部 N 个 / 收起」按钮（状态存于 `m.expandedGroups`）；所有 `PhotoCount+VideoCount==0` 的相册（除 `UUID=="1"`）集中进末尾「空相册」分组并默认收起；封面缩略图复用 `Thumbnail` 与 `cover_path`/`cover_mtime`/`cover_size` 缓存键。
+- 相册视图分方格（按日分组）与瀑布流（Justified 等比高度行，按 `groupBy` 支持日/周/月/年分组，默认按月，分组按钮顺序固定为日、周、月、年）；分组键统一带粒度前缀（`d:`、`w:`、`m:`、`y:`）存入 `m.photos` 共享缓存，周分组在客户端按 ISO 周（周一至周日）聚合日时间线（设备 `period:"week"` 返回 1601），分组内照片用组末微秒游标加组内总数通过 `app.AlbumService.PhotosForSpan` 一次拉取跨天连续列表；批次泵按粒度限制拉取批大小与预取范围。缩略图与查看器跨天续载共用 `viewerGroupKeys` 分组键序列。
+- 日期跳转使用 `components.DateJumpPicker`（自绘月历弹层，尺寸与配色 tokens 见 `theme/tokens.go` 的 `Calendar*`）：弹层 `panel` 使用透明背景加 `frostedGlass` 材质（模糊半径 `PopoverGlassBlur`、色调不透明度 `PopoverGlassOpacity`、圆角 `RadiusCard` 与 `CardBorder` 边框），避免回退为 `Popover` 默认不透明底色；日视图为 36×34 格子与周一开头的中文星期栏，有内容的日期下方显示圆点，今天带主题色描边、选中日期使用 `AccentPill` 高对比样式；顶部「选择年份」「选择月份」按钮分别进入 12 年网格与 12 个月网格，选年份后自动进月网格再选月回到日网格，左右翻页按钮按当前层级步进月、年或 12 年；底部「今天」按钮直接跳转今天。日格子在 `OnClick` 中直接回调 `OnPick` 并关闭弹层，不使用 `Watch` 监听选中信号；选中日期经 `m.jumpToDate` 按当前粒度定位分组并滚动。CrychicUI 组件包只在 `internal/ui/components` 导入，视图函数体内不直接写信号（`mygo vet` 会报错）。
+- 右键菜单使用窗口内主题绘制的 `Element.PopoverMenu`；多选状态存放在 `ui.Set[string]` 与 `selectModeSig`。缩略图卡片 `thumbnailCell` 支持长按进入多选：MyGo 自带 `OnLongPress` 只服务触屏手指，桌面鼠标用 `OnPress` 配合 `c.After(theme.AlbumLongPressDuration)`（500ms）定时器实现；定时触发后进入多选并勾选该照片，设置 `longPressed` 标记在随后的 `OnClick`（`OnPress(false)` 先于 `OnClick` 同步执行）中吞掉一次点击，避免松手误开查看器或取消勾选；`OnPress(false)`、下一次按下与 `ui.OnCleanup` 都会取消未触发定时器。多选状态下左上角原「返回」按钮切换为「退出多选」（调用 `m.setSelectMode(false)`，停留在当前相册时间线），右上角批量栏不再重复放退出按钮；相册页通过 `ui.Shortcut(0, ui.KeyEscape, ...)` 支持 Esc 退出多选，回调里跳过查看器打开或删除确认弹窗打开的情况。列表行内的文字小按钮使用 `components.StaticPill`（普通容器与静态文案，通过 `ui.Show` 分支切换），选中圆标对勾使用 `Draw` 自绘路径；徽章与小胶囊底色文字遵循高对比组合，避免半透明蓝底叠蓝字导致对比度不足。删除（批量右键删除与查看器内删除）成功后调用 `m.removePhotos` 在已加载缓存中原地剔除照片并更新计数与行列表，再递增 `reloadTick` 后台刷新时间线；删除路径不调用 `resetContent`、不改 `readySig`，使虚拟列表保持挂载并由 MyGo 行键锚定当前顶部可见行，滚动位置不回到顶部。
+- Live 实况照片播放通过 `AlbumService.LiveVideo` 返回 `LiveVideoSource`：小米 Motion Photo 的短视频直接内嵌在 JPEG 末尾（`nas.ExtractEmbeddedVideo` 按 `ftyp` 盒子大小与品牌定位起点并按 MP4 盒子边界裁齐），提取结果按 `path|mtime|size` 键存入 `liveMP4` LRU 缓存；JPEG 无内嵌视频且有 `mov_id` 时走 `info_member` 解析配套视频路径再复用 `VideoStreamURL` 流代理。查看器 `live_pane.go` 的 `livePhotoController` 在内存中用 `video.OpenData` 打开 `MP4`（备用 `video.OpenURL` 播放 `StreamURL`），主线程管理 `VideoPlayer` 生命周期，进入 Live 照片自动播放一次，底栏「播放实况 / 停止实况」按钮与空格键控制播放，自然播完（`Ended()`）或停止时关闭播放器回到静态图片；查看器未播放实况时保持原有缩放平移交互。
+- 视频播放通过 `AlbumService.VideoStreamURL` 返回本地回环 HTTP 流地址：`nas.MediaProxy` 监听 `127.0.0.1:0` 随机端口并使用随机令牌路径前缀，只接受 GET/HEAD，把 Range 与 HEAD 透传给 `nas.OpenWebDAVStream`（mTLS + Basic，支持 401 刷新重试），按扩展名修正视频 `Content-Type`；查看器在 `video_pane.go` 用 `ui/video.OpenURL`（Windows Media Foundation）在主线程创建 `ui.VideoPlayer` 并用 `ui.DynamicOn` 绑定重建 `ui.Video`，所有播放器方法在主线程调用，切换照片与关闭查看器时通过 `Watch` 与 `ui.OnCleanup` 关闭播放器停止声音。`OpenExternalVideo` 优先调用本机 PotPlayer 打开该本地流 URL，未安装时使用 `rundll32.exe url.dll,FileProtocolHandler` 调系统默认程序。
+- 动效参数集中在 `internal/ui/theme/motion.go`（时长、位移、错落步长与按压缩放比例），样式与封装集中在 `internal/ui/components/motion.go`：`PageSwitchStyle` 通过 `ui.Animate` + `s.Enter/s.Exit` 做页面分支淡入淡出与轻微上浮，需放在持续存在的父容器内供 `ui.Show` 切换；`PressMotionStyle` 用 `s.Pressed(s.Scale)` 与 `ui.Snappy` 提供按压回弹，不触发布局跳动；`Arrive`（封装 `kit.Arrive`）与 `StaggerDelay` 用于相册分组首次挂载的错落入场；`PopoverMotionStyle` 与 `ViewerDialogMotionStyle` 分别用于浮层与查看器开合过渡（查看器 `DialogBase` 背景随面板 Enter/Exit 自动淡化）。CrychicUI `kit` 包只在 `components` 导入。
+- 强调色软按钮与选中胶囊（`SoftButton`、`FilterPill` 选中态、`StaticPill` accent 态与设置页 `modeButton`）统一引用 `theme.AccentPillBg`/`AccentPillHoverBg`/`AccentPillText`/`AccentPillBorder`：浅色模式为浅蓝实底加深蓝字，深色模式为深蓝实底加亮蓝字，文字与底色对比度不低于 4.5，替代早先半透明蓝底叠蓝字的低对比写法；`GlassAccentTintAlpha` 已移除。
+- CrychicUI 的视觉参数在 `theme` 与 `components` 内集中映射。
+- 页面进入时通过 app 服务加载数据并订阅事件，页面销毁时释放订阅与取消进行中的请求。
+- 插件页面使用 MyGo 的 Web 视图加载 app 层返回的本地代理地址，授权结果与设备信息通过 app 事件回传。
+- 界面测试使用 MyGo 的无窗口视图测试能力（`ui.NewTester`），覆盖关键页面的状态变化与交互流程。
+- 需要驱动真实窗口做端到端验证时，使用 MyGo 官方自动化插件（`cmd/minas-go/automation_e2e.go` 以 `//go:build e2e` 条件编译导入 `github.com/egoist/mygo/plugins/automation`；正式构建默认不含 `e2e` 标签，若额外指定 `mygo_noinspector` 标签插件同样被排除）：临时以 `go build -tags e2e` 构建副本，设置 `MINAS_DATA_DIR` 指向临时数据目录与 `MYGO_AUTOMATION` 指向临时 socket，用 `go run github.com/egoist/mygo/plugins/automation/cmd/mygo-automation` 的 `open --socket`、`press`、`wait --text`、`screenshot` 驱动；优先使用 `press`（无障碍动作，无需窗口焦点与屏幕坐标），不调用系统 `SetCursorPos`/`mouse_event` 移动用户鼠标；会话缓存可通过仅对 CLI 进程覆盖 `LOCALAPPDATA` 指向临时目录来隔离，应用进程保留真实 `LOCALAPPDATA` 以读取证书目录。验证结束后清理临时目录、脚本与截图。
+
+## 资源与数据边界
+
+- 仓库保存独立编写的 Go 源码、测试与文档。
+- 设备证书、私钥、抓包文件、运行日志、官方客户端文件、反混淆产物、官方前端 bundle、官方图标与插件静态资源保存在仓库外的本机目录。
+- 图标、字体与截图等随仓库分发的素材使用自绘资源或许可证明确的第三方资源，并在 `docs/` 记录来源与许可证。MiSans 字体二进制按官方免费商用许可保存在本地 `fonts/` 目录且不提交 git，仓库保存许可协议原件、`fonts/README.md` 与 `scripts/download-fonts.ps1` 下载脚本；小米兰亭等个人非商业授权字体不纳入仓库。
+- 需要内嵌的图标与样式通过 `//go:embed` 编入二进制。
+- 协议文档使用自己的语言整理，记录端点、参数、返回结构与错误码，引用公开资料时标注链接。
+
+## 隐私与公开仓库约束
+
+- 源码、测试、文档、截图与提交信息中的账号、路径、位置与设备标识使用合成示例值：示例 WebDAV 用户名使用 `u1`、`u123456` 等虚构编号；测试证书 UID/DID 固定使用 `123456789` / `9876543210`；示例密码使用 `secret123` 等占位串；示例个人相册名使用 `家庭相册`、`相机` 等通用名称；示例经纬度使用虚构值或城市级概略值（如 `23.1291000`）；示例相册 UUID、存储池 UUID 使用 `0123456789abcde`、`<album_uuid>`、`<pool_uuid>` 等合成或占位值。
+- 真实设备返回的用户名（如 `u` 加数字账号 ID 的形式）、个人相册名、成员姓名或昵称、住址级精确经纬度、真实 UUID、硬盘序列号、设备 DID、token、Cookie 与密码，在写入代码或文档前替换为示例值。说明接口字段格式时写结构模式（如 `nas.<uid>.<sha1(did)>.0`、`/home/u<uid>/...`），真实值只用于本机运行与临时验证，临时验证脚本与截图在验证结束后清理。
+- 证书、私钥、抓包文件、运行日志、官方客户端文件、反混淆产物与字体二进制文件通过 `.gitignore` 与仓库外目录隔离；新增本地产物类型时同步补充 `.gitignore`。
+- 项目本体采用 MIT 许可证，许可证全文位于根目录 `LICENSE`。引入第三方代码、技能或素材时同步记录来源与许可证到 `docs/第三方许可与字体说明.md` 或 `.agents/skills/THIRD_PARTY_NOTICES.md`。
+- 推送到 GitHub 等公开远端前执行隐私复查：用 `git grep -F` 检索个人用户名、真实 UUID、本机用户目录（如 `C:\Users\`）与私人地名昵称，并用 `git log -p` 核对历史提交；历史提交已混入上述信息时先重写或压缩历史，确认新历史无残留后再推送。
+
+## 编码与测试约定
+
+- 单个 `.go` 源文件与测试文件行数上限为 1000 行（含注释与空行）。接近上限时按职责拆分到同包小文件，例如查看器按 `viewer.go`（状态、类型与打开逻辑）、`viewer_pane.go`（查看器主视图与动作调度）、`viewer_widgets.go`（按钮组件与详情侧栏）拆分。模块根目录 `repo_test.go` 的 `TestGoFilesStayWithinLineLimit` 随 `go test ./...` 自动遍历检查所有 `.go` 文件行数，超限即测试失败；`TestNoHardcodedBoldFontWeightInUI` 同时检查 `internal/ui` 非测试代码不包含 `FontWeight(style.Bold)` 或 `FontWeight(s.Bold)`。页面与组件的加粗样式统一走 `theme.EmphasisWeight`（仅在封装内部用 `s.Bold` 作为偏移基准），未加粗文本省略 `FontWeight` 属性以继承根节点字重。
+
+- Go 代码遵循 `gofmt` 与 `go vet`，包名使用小写单词，导出标识符提供 Go doc 注释。
+- 第三方依赖在 `go.mod` 中固定版本，选择前确认维护状态与许可证。MyGo 与 CrychicUI 使用 MIT 许可证。
+- 错误使用 `fmt.Errorf` 与 `%w` 逐层包装，在 app 层映射为结构化错误。
+- 测试覆盖协议解析、错误码映射、缓存键生成、分页、请求合并、证书校验和令牌刷新。
+- 涉及并发的方法使用 `-race` 运行测试：`go test -race ./...`。
+- 新增功能配套单元测试；涉及界面的功能补充 MyGo 视图测试。
+
+## 文案与注释
+
+- 文档、注释、界面文案与提交信息使用说明性陈述句，直接写明事实、行为、条件与结果。
+- 文案保持平实、简短、具体，删除评价性、口号性与对比强调性的句子。
+- 注释解释意图、约束、协议来源与兼容处理。代码行为通过命名与结构表达。
+- 面向用户的错误提示写明原因与可执行的下一步操作。
+
+## 提交规则
+
+- 提交信息使用中文，格式为 `类型: 摘要`。
+- 类型使用：功能、修复、文档、重构、测试、构建、杂项。
+- 摘要在 50 个字符以内，正文说明变更动机、主要改动与验证结果。
+- 提交前运行 `gofmt -l .`、`go vet ./...`、`go test ./...`，并在提交正文记录验证命令与结果。
+- 每个提交对应一个完整变更，构建产物 `bin/`、`dist/` 与本地临时文件保存在版本控制之外。

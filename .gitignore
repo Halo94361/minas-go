@@ -1,0 +1,24 @@
+/bin/
+/dist/
+/config.json
+/cache/
+/logs/
+*.exe
+*.log
+*.test
+*.out
+*.pem
+*.key
+*.csr
+.env
+
+# 本地字体文件不纳入版本控制，使用 scripts/download-fonts.ps1 获取
+/fonts/*.ttf
+/fonts/*.otf
+/fonts/*.ttc
+/fonts/*.otc
+/fonts/*.woff
+/fonts/*.woff2
+
+# Windows 图标资源编译产物
+*.syso
