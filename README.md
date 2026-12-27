@@ -11,6 +11,7 @@ minas-go 是面向用户本人智能存储设备的 Go 桌面客户端，以单�
 - 项目网络范围限定在局域网设备地址，功能清单见 `docs/需求清单.md`。
 - 项目名称与界面素材采用中性命名和自绘资源，兼容性描述采用事实性表述。
 - 项目采用 MIT 许可证，许可证文本见根目录 `LICENSE`。
+- 界面基于 MyGo GUI 框架（MIT）与 CrychicUI 组件库（MIT），框架及其内嵌 Lucide/Feather 图标、Ebitengine 着色器组件等第三方授权声明见 `THIRD_PARTY_NOTICES.md` 与 `docs/第三方许可与字体说明.md`。
 - 界面提供 MiSans 字体选项（版权归小米科技有限责任公司，按 MiSans 字体知识产权许可协议使用），字体来源与第三方许可说明见 `docs/第三方许可与字体说明.md` 与 `fonts/README.md`。
 
 ## 进度

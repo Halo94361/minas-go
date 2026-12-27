@@ -28,7 +28,7 @@ go build -ldflags "-H windowsgui" -o bin/minas-go.exe ./cmd/minas-go
 go tool mygo build
 ```
 
-Windows 桌面可执行文件使用 `-ldflags "-H windowsgui"`，生成 GUI 子系统程序，启动时不创建控制台窗口。`go build ./...` 用于编译检查，产出可执行文件时使用带链接参数的构建命令。图标与窗口标题由 `scripts/build.ps1` 一键生成并构建；脚本通过 `scripts/genicon` 生成 SVG、PNG 与 `assets/icon.ico`，再通过 `go tool rsrc` 生成 `cmd/minas-go/icon_windows_amd64.syso`，`go build` 会自动链接同包目录下的 `.syso` 文件，`.syso` 本身已被 `.gitignore` 忽略。
+Windows 桌面可执行文件使用 `-ldflags "-H windowsgui"`，生成 GUI 子系统程序，启动时不创建控制台窗口。`go build ./...` 用于编译检查，产出可执行文件时使用带链接参数的构建命令。图标与窗口标题由 `scripts/build.ps1` 一键生成并构建；脚本通过 `scripts/genicon` 生成 SVG、PNG 与 `assets/icon.ico`，再通过 `go tool rsrc` 生成 `cmd/minas-go/icon_windows_amd64.syso`，`go build` 会自动链接同包目录下的 `.syso` 文件，`.syso` 本身已被 `.gitignore` 忽略；脚本最后把根目录 `LICENSE` 与 `THIRD_PARTY_NOTICES.md` 复制到 `bin/`，保证便携目录携带完整许可证声明。
 
 `go.mod` 通过 `tool github.com/egoist/mygo/cmd/mygo` 固定 MyGo 命令行工具版本。发布构建使用 `go tool mygo build`，界面调试使用 `go tool mygo dev`。
 
@@ -159,7 +159,7 @@ cmd/minas-go  ->  internal/ui  ->  internal/app  ->  internal/nas
 - 源码、测试、文档、截图与提交信息中的账号、路径、位置与设备标识使用合成示例值：示例 WebDAV 用户名使用 `u1`、`u123456` 等虚构编号；测试证书 UID/DID 固定使用 `123456789` / `9876543210`；示例密码使用 `secret123` 等占位串；示例个人相册名使用 `家庭相册`、`相机` 等通用名称；示例经纬度使用虚构值或城市级概略值（如 `23.1291000`）；示例相册 UUID、存储池 UUID 使用 `0123456789abcde`、`<album_uuid>`、`<pool_uuid>` 等合成或占位值。
 - 真实设备返回的用户名（如 `u` 加数字账号 ID 的形式）、个人相册名、成员姓名或昵称、住址级精确经纬度、真实 UUID、硬盘序列号、设备 DID、token、Cookie 与密码，在写入代码或文档前替换为示例值。说明接口字段格式时写结构模式（如 `nas.<uid>.<sha1(did)>.0`、`/home/u<uid>/...`），真实值只用于本机运行与临时验证，临时验证脚本与截图在验证结束后清理。
 - 证书、私钥、抓包文件、运行日志、官方客户端文件、反混淆产物与字体二进制文件通过 `.gitignore` 与仓库外目录隔离；新增本地产物类型时同步补充 `.gitignore`。
-- 项目本体采用 MIT 许可证，许可证全文位于根目录 `LICENSE`。引入第三方代码、技能或素材时同步记录来源与许可证到 `docs/第三方许可与字体说明.md` 或 `.agents/skills/THIRD_PARTY_NOTICES.md`。
+- 项目本体采用 MIT 许可证，许可证全文位于根目录 `LICENSE`。引入或升级第三方代码、依赖模块、技能或素材时，同步记录来源与许可证到 `docs/第三方许可与字体说明.md`、根目录 `THIRD_PARTY_NOTICES.md` 或 `.agents/skills/THIRD_PARTY_NOTICES.md`；`THIRD_PARTY_NOTICES.md` 保存 MyGo、CrychicUI、内嵌图标及链接 Go 模块的逐字许可证原文，`scripts/build.ps1` 在构建后把 `LICENSE` 与 `THIRD_PARTY_NOTICES.md` 复制到 `bin/` 供便携分发。
 - 推送到 GitHub 等公开远端前执行隐私复查：用 `git grep -F` 检索个人用户名、真实 UUID、本机用户目录（如 `C:\Users\`）与私人地名昵称，并用 `git log -p` 核对历史提交；历史提交已混入上述信息时先重写或压缩历史，确认新历史无残留后再推送。
 
 ## 编码与测试约定
