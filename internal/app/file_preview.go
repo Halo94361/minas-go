@@ -111,3 +111,20 @@ func (s *Services) FileStreamURL(ctx context.Context, entry FileEntry) (string, 
 		SizeBytes: entry.SizeBytes,
 	})
 }
+
+// OpenExternalFile 用本机外部播放器打开文件页中的媒体流地址。
+func (s *Services) OpenExternalFile(ctx context.Context, entry FileEntry) error {
+	streamURL, err := s.FileStreamURL(ctx, entry)
+	if err != nil {
+		return err
+	}
+	if pot := findPotPlayer(); pot != "" {
+		if err := startDetachedProcess(pot, streamURL); err == nil {
+			return nil
+		}
+	}
+	if err := startDetachedProcess("rundll32.exe", "url.dll,FileProtocolHandler", streamURL); err != nil {
+		return wrapAppError(err, "FILE_EXTERNAL", "调用外部播放器失败，请改用下载到本地播放")
+	}
+	return nil
+}

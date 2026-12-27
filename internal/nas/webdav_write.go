@@ -193,13 +193,14 @@ func (c *Client) DeleteWebDAVPath(ctx context.Context, creds WebDAVCredentials, 
 }
 
 // WebDAVPathExists 使用 HEAD 判断设备路径是否存在。
+// 设备对不存在的路径可能返回 404、410 或 451，均按不存在处理。
 func (c *Client) WebDAVPathExists(ctx context.Context, creds WebDAVCredentials, devicePath string) (bool, error) {
 	rc, _, _, err := c.OpenWebDAVStream(ctx, creds, devicePath, "", true)
 	if err == nil {
 		_ = rc.Close()
 		return true, nil
 	}
-	if isHTTPStatusIn(err, http.StatusNotFound, http.StatusGone) {
+	if isHTTPStatusIn(err, http.StatusNotFound, http.StatusGone, http.StatusUnavailableForLegalReasons) {
 		return false, nil
 	}
 	return false, err

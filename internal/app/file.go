@@ -95,6 +95,7 @@ type FileService interface {
 	EmptyTrash(ctx context.Context) error
 	Preview(ctx context.Context, filePath string) (FilePreview, error)
 	FileStreamURL(ctx context.Context, entry FileEntry) (string, error)
+	OpenExternalFile(ctx context.Context, entry FileEntry) error
 }
 
 // List 读取指定目录的一页文件列表。
@@ -129,7 +130,9 @@ func (s *Services) List(ctx context.Context, query FileQuery) (FilePage, error) 
 	if err != nil {
 		return FilePage{}, wrapAppError(err, "FILE_LIST", "读取目录列表失败")
 	}
-	return mapFilePage(page), nil
+	out := mapFilePage(page)
+	out.HasMore = out.NextToken != "" && len(out.Entries) >= pageSize
+	return out, nil
 }
 
 // Detail 读取单个文件或目录的详情。
@@ -207,7 +210,9 @@ func (s *Services) Search(ctx context.Context, query FileSearchQuery) (FilePage,
 	if err != nil {
 		return FilePage{}, wrapAppError(err, "FILE_SEARCH", "搜索文件失败")
 	}
-	return mapFilePage(page), nil
+	out := mapFilePage(page)
+	out.HasMore = out.NextToken != "" && len(out.Entries) >= pageSize
+	return out, nil
 }
 
 // CreateFolder 在指定目录下新建文件夹。
@@ -372,7 +377,6 @@ func mapFilePage(page nas.FilePage) FilePage {
 		NextToken: strings.TrimSpace(page.Page.Token),
 		TotalSize: uint64(page.Page.TotalSize),
 	}
-	out.HasMore = out.NextToken != ""
 	for _, item := range page.Files {
 		out.Entries = append(out.Entries, mapFileEntry(item))
 	}

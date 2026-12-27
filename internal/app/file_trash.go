@@ -120,7 +120,7 @@ func (s *Services) TrashFiles(ctx context.Context, query FileTrashQuery) (FileTr
 		NextToken: strings.TrimSpace(page.Page.Token),
 		TotalSize: uint64(page.Page.TotalSize),
 	}
-	out.HasMore = out.NextToken != ""
+	out.HasMore = out.NextToken != "" && len(out.Entries) >= pageSize
 	defaultTrashID := ""
 	if len(ids) == 1 {
 		defaultTrashID = ids[0]
