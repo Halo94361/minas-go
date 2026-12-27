@@ -35,6 +35,7 @@ type fakeFileBackend struct {
 	externalOpened []string
 	trashItems     []app.TrashItem
 	dirEntries     map[string][]app.FileEntry
+	previewByName  map[string]app.FilePreview
 }
 
 var testPNG = func() []byte {
@@ -194,6 +195,9 @@ func (f *fakeFileBackend) EmptyTrash(ctx context.Context) error {
 
 func (f *fakeFileBackend) Preview(ctx context.Context, filePath string) (app.FilePreview, error) {
 	base := path.Base(filePath)
+	if p, ok := f.previewByName[base]; ok {
+		return p, nil
+	}
 	switch {
 	case strings.HasSuffix(base, ".txt") || strings.HasSuffix(base, ".md"):
 		return app.FilePreview{Kind: "text", Name: base, Path: filePath, Text: "hello preview"}, nil

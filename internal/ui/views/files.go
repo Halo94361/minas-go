@@ -324,10 +324,15 @@ func (sh *Shell) files() {
 		if res.Target == "" || res.Target != m.previewTarget.Peek() {
 			return
 		}
-		m.previewSig.Update(func(current filePreviewState) filePreviewState {
-			if res.ErrText != "" {
+		if res.ErrText != "" {
+			m.previewTextSig.Set("")
+			m.previewSig.Update(func(current filePreviewState) filePreviewState {
 				return filePreviewState{Target: res.Target, ErrText: res.ErrText}
-			}
+			})
+			return
+		}
+		m.previewTextSig.Set(res.Text)
+		m.previewSig.Update(func(current filePreviewState) filePreviewState {
 			return filePreviewState{
 				Target: res.Target, Kind: res.Kind, Text: res.Text, Truncated: res.Truncated,
 				MimeType: res.MimeType, Bitmap: res.Bitmap,
@@ -558,7 +563,7 @@ func fileListTracks(trash bool) style.TrackList {
 func fileListCell(content func()) ui.Element {
 	return ui.Row().Style(
 		style.MinWidth(0), style.MinHeight(0), style.Width(style.Fill),
-		style.Align(style.Center), style.Justify(style.Start),
+		style.Align(style.Center), style.Justify(style.Start), style.Overflow(style.Clip),
 	).Children(content)
 }
 
@@ -571,10 +576,12 @@ func filesListHeaderRow(m *filesModel) {
 			}
 			active := func() bool { return m.orderBySig.Get() == orderBy && !m.trashModeSig.Get() }
 			ui.ButtonBase().Label(label).Style(
+				style.Width(style.Fill), style.MinWidth(0), style.NoShrink(false),
 				style.Padding(theme.Space1, 0),
 				style.Gap(theme.Space1),
 				style.Align(style.Center),
 				style.Justify(style.Start),
+				style.Overflow(style.Clip),
 				style.Radius(theme.RadiusSmall),
 				style.Background(style.Transparent),
 				style.Hover(style.Background(style.Palette.SurfaceHover)),

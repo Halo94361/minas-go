@@ -34,23 +34,76 @@ func orderByFromFilterLabel(label string) string {
 }
 
 func (sh *Shell) filesBreadcrumbs(m *filesModel) {
-	labels := func() []string {
-		_ = m.pathSig.Get()
-		_ = m.rootsSig.Get()
-		items := m.breadcrumbs()
-		out := make([]string, len(items))
-		for i, item := range items {
-			out[i] = item.Label
-		}
-		return out
+	// 层级过深时折叠中间目录为 …；每段文字在自身宽度内省略号截断，避免窄面板下溢出重叠。
+	ui.Row().Style(
+		style.Grow(1), style.Shrink(1), style.Basis(0), style.MinWidth(0),
+		style.Align(style.Center), style.Gap(theme.Space1), style.Overflow(style.Clip),
+	).Children(func() {
+		ui.Dynamic(func() {
+			sh.filesBreadcrumbItems(m)
+		})
+	})
+}
+
+func (sh *Shell) filesBreadcrumbItems(m *filesModel) {
+	_ = m.pathSig.Get()
+	_ = m.rootsSig.Get()
+	items := m.breadcrumbs()
+	maxCrumbs := theme.FileBreadcrumbMax
+	if maxCrumbs >= 3 && len(items) > maxCrumbs {
+		keepTail := maxCrumbs - 2
+		compressed := make([]fileBreadcrumb, 0, maxCrumbs)
+		compressed = append(compressed, items[0], fileBreadcrumb{Label: "…"})
+		compressed = append(compressed, items[len(items)-keepTail:]...)
+		items = compressed
 	}
-	components.Breadcrumbs(labels, func(index int) {
-		_ = m.rootsSig.Peek()
-		items := m.breadcrumbs()
-		if index >= 0 && index < len(items) {
-			m.openPath(items[index].Path)
+	last := len(items) - 1
+	for i, item := range items {
+		if i > 0 {
+			ui.Text("›").Style(
+				style.Width(theme.FileIconSize/2+theme.Space1), style.NoShrink(true),
+				style.SingleLine(true), style.TextAlign(style.Center),
+				style.FontSize(theme.FontLabel), style.TextColor(style.Palette.TextMuted),
+			)
 		}
-	}).Style(style.Grow(1), style.MinWidth(0), style.FontSize(theme.FontLabel))
+		if item.Path == "" {
+			ui.Box().Style(
+				style.NoShrink(true), style.Padding(theme.Space1, theme.Space2),
+				style.Radius(theme.RadiusSmall), style.Background(theme.ThumbPlaceholder),
+			).Children(func() {
+				ui.Text(item.Label).Style(
+					style.NoShrink(true), style.SingleLine(true),
+					style.FontSize(theme.FontLabel), style.TextColor(style.Palette.TextMuted),
+				)
+			})
+			continue
+		}
+		if i == last {
+			ui.Row().Style(
+				style.MinWidth(0), style.Shrink(1), style.Overflow(style.Clip),
+				style.Padding(theme.Space1), style.Radius(theme.RadiusSmall),
+			).Children(func() {
+				ui.Text(item.Label).Style(
+					style.SingleLine(true), style.FontSize(theme.FontLabel),
+					style.TextColor(style.Palette.Text),
+				)
+			}).Tooltip(item.Label)
+			continue
+		}
+		it := item
+		ui.ButtonBase().Label(it.Label).Tooltip(it.Label).Style(
+			style.Shrink(1), style.NoShrink(false), style.MinWidth(0),
+			style.Padding(theme.Space1), style.Radius(theme.RadiusSmall),
+			style.Align(style.Center), style.Justify(style.Start), style.Overflow(style.Clip),
+			style.Background(style.Transparent),
+			style.Hover(style.Background(style.Palette.SurfaceHover)),
+		).OnClick(func() { m.openPath(it.Path) }).Children(func() {
+			ui.Text(it.Label).Style(
+				style.SingleLine(true), style.FontSize(theme.FontLabel),
+				style.TextColor(style.Palette.TextMuted),
+			)
+		})
+	}
 }
 
 func filesToolbarTitle(m *filesModel) ui.Element {
@@ -130,7 +183,7 @@ func (sh *Shell) filesBrowseToolbar(m *filesModel, svc app.FileService) {
 		components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 9, RowStart: 1, RowSpan: 1}, func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space4), style.Wrap(true)).Children(func() {
 				filesToolbarTitle(m)
-				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
+				ui.Row().Style(style.Grow(1), style.Basis(theme.FileToolbarNavBasis), style.MinWidth(0), style.Align(style.Center), style.Gap(theme.Space2), style.Wrap(false)).Children(func() {
 					components.SecondaryButton("后退", m.goBack).Disabled(func() bool { return !m.canBackSig.Get() })
 					components.SecondaryButton("前进", m.goForward).Disabled(func() bool { return !m.canFwdSig.Get() })
 					components.SecondaryButton("上一级", m.goUp).Disabled(func() bool { return !m.canUpSig.Get() })

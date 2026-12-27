@@ -237,7 +237,11 @@ func (sh *Shell) fileCard(m *filesModel, entry app.FileEntry) {
 		return m.detailSig.Get().Entry.Path == e.Path
 	}
 	ui.Column().Role(ui.RoleButton).Label(e.Name).Tooltip(e.Name).Style(
-		style.Width(theme.FileGridCardWidth),
+		style.Width(theme.FileGridCardMinWidth),
+		style.Basis(theme.FileGridCardMinWidth),
+		style.MinWidth(theme.FileGridCardMinWidth),
+		style.MaxWidth(theme.FileGridCardMaxWidth),
+		style.Grow(1),
 		style.Height(theme.FileGridCardHeight),
 		style.Padding(theme.Space3),
 		style.Gap(theme.Space1),

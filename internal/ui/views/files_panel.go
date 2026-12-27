@@ -89,14 +89,16 @@ func filesPreviewBox(m *filesModel) {
 		return !p.Loading && p.Kind == "text"
 	}, func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(theme.Space1)).Children(func() {
-			ui.ScrollView().Style(
+			// 固定高度的 TextArea 只排版可视段落，离屏段落用估算高度；直接给定高度，不套内层 ScrollView。
+			ui.TextArea(m.previewTextSig).ReadOnly(true).Style(
 				style.Width(style.Fill), style.Height(theme.FilePreviewHeight),
+				style.MinWidth(0), style.MinHeight(0), style.NoShrink(true),
 				style.Padding(theme.Space2), style.Radius(theme.RadiusMedium),
 				style.Background(theme.ThumbPlaceholder),
-			).Children(func() {
-				ui.Text(func() string { return m.previewSig.Get().Text }).
-					Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.Text))
-			})
+				style.BorderWidth(theme.BorderWidthThin), style.BorderColor(theme.CardBorder),
+				style.Focused(style.BorderColor(theme.CardBorder)),
+				style.FontSize(theme.FontCaption), style.TextColor(style.Palette.Text),
+			)
 			ui.Show(func() bool { return m.previewSig.Get().Truncated }, func() {
 				ui.Text("文本内容较长，仅显示前 256 KB").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
 			})

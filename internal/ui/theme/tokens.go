@@ -129,11 +129,13 @@ const (
 	FileIconSize          float32 = 22
 	FileHeaderHeight      float32 = 36
 	FilePreviewHeight     float32 = 180
-	FileGridCardWidth     float32 = 184
+	FileGridCardMinWidth  float32 = 184
+	FileGridCardMaxWidth  float32 = 256
 	FileGridCardHeight    float32 = 168
 	FileGridCoverHeight   float32 = 64
 	FileDetailLabelWidth  float32 = 64
 	FileBreadcrumbMax     int     = 5
+	FileToolbarNavBasis   float32 = 360
 	FileListPageSize      int     = 200
 	FileTrashPageSize     int     = 200
 	FileLongPressDuration         = AlbumLongPressDuration
@@ -147,10 +149,10 @@ const (
 	FileDetailSpan = 4
 
 	// 文件列表固定列宽，表头与所有行共用同一套轨道定义以保证纵向对齐。
-	FileColLead  float32 = 36
-	FileColSize  float32 = 112
-	FileColTime  float32 = 168
-	FileColFlags float32 = 104
+	FileColLead  float32 = 32
+	FileColSize  float32 = 92
+	FileColTime  float32 = 132
+	FileColFlags float32 = 80
 
 	TaskLeadWidth    float32 = 48
 	TaskIconSize     float32 = 20

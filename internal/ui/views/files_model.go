@@ -117,6 +117,7 @@ type filesModel struct {
 	detailSig       *ui.Signal[fileDetailState]
 	previewTarget   *ui.Signal[string]
 	previewSig      *ui.Signal[filePreviewState]
+	previewTextSig  *ui.Signal[string]
 
 	trashConfirmOpen   *ui.Signal[bool]
 	deleteConfirmOpen  *ui.Signal[bool]
@@ -178,6 +179,7 @@ func newFilesModel() *filesModel {
 		detailSig:          ui.NewSignalFunc(fileDetailState{}, stateEqual),
 		previewTarget:      ui.NewSignal(""),
 		previewSig:         ui.NewSignalFunc(filePreviewState{}, previewEqual),
+		previewTextSig:     ui.NewSignal(""),
 		trashConfirmOpen:   ui.NewSignal(false),
 		deleteConfirmOpen:  ui.NewSignal(false),
 		restoreConfirmOpen: ui.NewSignal(false),
@@ -461,23 +463,32 @@ func (m *filesModel) trashRequestFromSelected() app.TrashRequest {
 }
 
 func (m *filesModel) setDetail(entry app.FileEntry) {
+	// 目标未变化时不能清空 Loading 后只写同值信号：信号相等不会触发 NewAsync 重新拉取，
+	// 面板会永远停在“正在加载预览…/正在读取详细信息…”。
+	sameDetail := m.detailTargetSig.Peek() == entry.Path
 	m.detailEntry = entry
 	m.detailPath = entry.Path
-	m.detailSig.Update(func(current fileDetailState) fileDetailState {
-		return fileDetailState{Target: entry.Path, Loading: true, Entry: entry}
-	})
-	m.detailTargetSig.Set(entry.Path)
+	if !sameDetail {
+		m.detailSig.Update(func(current fileDetailState) fileDetailState {
+			return fileDetailState{Target: entry.Path, Loading: true, Entry: entry}
+		})
+		m.detailTargetSig.Set(entry.Path)
+	}
 	if entry.IsDir {
 		m.previewTarget.Set("")
+		m.previewTextSig.Set("")
 		m.previewSig.Update(func(current filePreviewState) filePreviewState {
 			return filePreviewState{Target: entry.Path, Kind: "folder"}
 		})
 		return
 	}
-	m.previewSig.Update(func(current filePreviewState) filePreviewState {
-		return filePreviewState{Target: entry.Path, Loading: true}
-	})
-	m.previewTarget.Set(entry.Path)
+	if !sameDetail || m.previewTarget.Peek() != entry.Path || m.previewSig.Peek().Target != entry.Path {
+		m.previewTextSig.Set("")
+		m.previewSig.Update(func(current filePreviewState) filePreviewState {
+			return filePreviewState{Target: entry.Path, Loading: true}
+		})
+		m.previewTarget.Set(entry.Path)
+	}
 }
 
 func (m *filesModel) clearDetail() {
@@ -485,6 +496,7 @@ func (m *filesModel) clearDetail() {
 	m.detailPath = ""
 	m.detailTargetSig.Set("")
 	m.previewTarget.Set("")
+	m.previewTextSig.Set("")
 	m.detailSig.Update(func(current fileDetailState) fileDetailState { return fileDetailState{} })
 	m.previewSig.Update(func(current filePreviewState) filePreviewState { return filePreviewState{} })
 }

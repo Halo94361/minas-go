@@ -2,13 +2,18 @@ package app
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"io"
 	"mime"
 	"path"
 	"strconv"
 	"strings"
+	"unicode/utf16"
 	"unicode/utf8"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/transform"
 
 	"minas-go/internal/nas"
 )
@@ -56,15 +61,12 @@ func (s *Services) Preview(ctx context.Context, filePath string) (FilePreview, e
 		if readErr != nil {
 			return FilePreview{}, wrapAppError(readErr, "FILE_PREVIEW", "读取文本预览失败")
 		}
-		truncated := len(data) > maxTextPreviewBytes
-		if truncated {
-			data = data[:maxTextPreviewBytes]
-		}
-		if !utf8.Valid(data) {
-			return FilePreview{}, wrapAppError(fmt.Errorf("文本内容不是有效的 UTF-8"), "FILE_PREVIEW", "该文本文件编码不受支持")
+		text, truncated, sliceErr := decodeTextPreviewPrefix(data, maxTextPreviewBytes)
+		if sliceErr != nil {
+			return FilePreview{}, wrapAppError(sliceErr, "FILE_PREVIEW", "文本编码不受支持（支持 UTF-8、UTF-16、GBK）")
 		}
 		preview.Kind = "text"
-		preview.Text = string(data)
+		preview.Text = text
 		preview.Truncated = truncated
 		return preview, nil
 	case "video", "audio":
@@ -76,10 +78,128 @@ func (s *Services) Preview(ctx context.Context, filePath string) (FilePreview, e
 	}
 }
 
+type textByteOrder uint8
+
+const (
+	textOrderUTF8 textByteOrder = iota
+	textOrderLE
+	textOrderBE
+)
+
+// decodeTextPreviewPrefix 截取前 maxBytes 原始字节并解码为合法 UTF-8 字符串。
+// 支持 UTF-8（含 BOM）、UTF-16 LE/BE（含 BOM，或按交替 NUL 特征识别无 BOM 文本）与 GBK/GB18030；
+// 截断对齐到完整字符边界，并清除 NUL 等控制字符——DirectWrite 对密集 NUL 文本逐行布局会耗时上百毫秒。
+func decodeTextPreviewPrefix(data []byte, maxBytes int) (string, bool, error) {
+	order, bomLen := detectTextByteOrder(data)
+	bomEnd := min(bomLen, len(data))
+	payload := data[bomEnd:]
+	truncated := len(data) > maxBytes
+	if truncated {
+		limit := maxBytes - bomLen
+		if limit < 0 {
+			limit = 0
+		}
+		payload = payload[:min(len(payload), limit)]
+	}
+
+	if order == textOrderUTF8 {
+		utf8Data := payload
+		for cut := 0; cut < 3 && truncated && len(utf8Data) > 0 && !utf8.Valid(utf8Data); cut++ {
+			utf8Data = utf8Data[:len(utf8Data)-1]
+		}
+		if utf8.Valid(utf8Data) {
+			return sanitizePreviewText(string(utf8Data)), truncated, nil
+		}
+		// 非 UTF-8 文本按简体中文 Windows 常见的 GBK/GB18030 尝试解码。
+		s, gbkErr := decodeGB18030Prefix(payload)
+		if gbkErr != nil {
+			return "", false, gbkErr
+		}
+		return s, truncated, nil
+	}
+
+	payload = payload[:len(payload)&^1]
+	u := make([]uint16, len(payload)/2)
+	for i := range u {
+		if order == textOrderLE {
+			u[i] = binary.LittleEndian.Uint16(payload[i*2:])
+		} else {
+			u[i] = binary.BigEndian.Uint16(payload[i*2:])
+		}
+	}
+	if truncated && len(u) > 0 && u[len(u)-1] >= 0xD800 && u[len(u)-1] <= 0xDBFF {
+		u = u[:len(u)-1]
+	}
+	return sanitizePreviewText(string(utf16.Decode(u))), truncated, nil
+}
+
+func decodeGB18030Prefix(payload []byte) (string, error) {
+	// GBK 双字节最多展开为 3 个 UTF-8 字节，2 倍容量足够容纳。
+	dst := make([]byte, len(payload)*2+16)
+	nDst, _, err := simplifiedchinese.GB18030.NewDecoder().Transform(dst, payload, false)
+	if err != nil && err != transform.ErrShortSrc {
+		return "", fmt.Errorf("GBK/GB18030 解码失败: %w", err)
+	}
+	s := string(dst[:nDst])
+	// 解码器对非法字节序列产出 U+FFFD；出现即说明不是有效 GBK 文本（如二进制文件误判为文本）。
+	if strings.ContainsRune(s, utf8.RuneError) {
+		return "", fmt.Errorf("内容不是有效的 GBK/GB18030 文本")
+	}
+	return sanitizePreviewText(s), nil
+}
+
+func sanitizePreviewText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 && r != '\t' && r != '\n' && r != '\r' {
+			return -1
+		}
+		if r == 0x7f {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+func detectTextByteOrder(data []byte) (textByteOrder, int) {
+	if len(data) >= 2 {
+		if data[0] == 0xFF && data[1] == 0xFE {
+			return textOrderLE, 2
+		}
+		if data[0] == 0xFE && data[1] == 0xFF {
+			return textOrderBE, 2
+		}
+	}
+	if len(data) >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF {
+		return textOrderUTF8, 3
+	}
+	n := min(len(data), 4096) &^ 1
+	pairs := n / 2
+	if pairs < 2 {
+		return textOrderUTF8, 0
+	}
+	var evenZeros, oddZeros int
+	for i := 0; i < n; i += 2 {
+		if data[i] == 0 {
+			evenZeros++
+		}
+		if data[i+1] == 0 {
+			oddZeros++
+		}
+	}
+	if oddZeros*5 >= pairs && oddZeros > evenZeros*2+2 {
+		return textOrderLE, 0
+	}
+	if evenZeros*5 >= pairs && evenZeros > oddZeros*2+2 {
+		return textOrderBE, 0
+	}
+	return textOrderUTF8, 0
+}
+
 func (s *Services) readWebDAVPrefix(ctx context.Context, filePath string, maxBytes int64) ([]byte, error) {
 	var data []byte
+	rangeHeader := fmt.Sprintf("bytes=0-%d", maxBytes-1)
 	err := s.withWebDAV(ctx, func(client *nas.Client, creds nas.WebDAVCredentials) error {
-		rc, _, _, openErr := client.OpenWebDAVStream(ctx, creds, filePath, "", false)
+		rc, _, _, openErr := client.OpenWebDAVStream(ctx, creds, filePath, rangeHeader, false)
 		if openErr != nil {
 			return openErr
 		}
