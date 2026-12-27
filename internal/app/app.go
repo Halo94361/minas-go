@@ -28,6 +28,8 @@ type Services struct {
 	clientKey string
 	album     *albumState
 	video     *videoStreamState
+	file      *fileServiceState
+	transfer  *transferState
 }
 
 // New 使用便携数据目录创建服务集合。
