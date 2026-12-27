@@ -160,77 +160,73 @@ func (sh *Shell) tasks() {
 	}
 
 	cardOptions := sh.cardGlassOptions()
-	ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-		ui.Box().Style(style.Width(style.Fill), style.Padding(theme.PaddingPage)).Children(func() {
-			components.PageGrid(func() {
-				components.GridCell(components.GridPlace{ColSpan: 12}, func() {
-					components.Panel(func() {
-						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space3), style.Wrap(true)).Children(func() {
-							ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space1)).Children(func() {
-								ui.Text("任务").Style(style.FontSize(theme.FontHeading), theme.EmphasisWeight(style.Bold))
-								ui.Text("本地传输队列与设备侧任务中心").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-							})
-							components.SoftButton("刷新", func() {
-								localTasks.Set(transfer.TransferTasks())
-								deviceLoading.Set(true)
-								deviceTick.Update(func(n int) int { return n + 1 })
-							})
-						})
-					}, cardOptions...)
+	components.PageScroll(func() {
+		components.GridCell(components.GridPlace{ColSpan: 12}, func() {
+			components.Panel(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space3), style.Wrap(true)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space1)).Children(func() {
+						ui.Text("任务").Style(style.FontSize(theme.FontHeading), theme.EmphasisWeight(style.Bold))
+						ui.Text("本地传输队列与设备侧任务中心").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+					})
+					components.SoftButton("刷新", func() {
+						localTasks.Set(transfer.TransferTasks())
+						deviceLoading.Set(true)
+						deviceTick.Update(func(n int) int { return n + 1 })
+					})
 				})
+			}, cardOptions...)
+		})
 
-				components.GridCell(components.GridPlace{ColSpan: 7}, func() {
-					components.Panel(func() {
-						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2)).Children(func() {
-							ui.Text("本地传输").Style(style.FontSize(theme.FontBody), theme.EmphasisWeight(style.Bold), style.Grow(1))
-							ui.Text(func() string { return fmt.Sprintf("%d 个任务", len(localTasks.Get())) }).
-								Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-						})
-						ui.Show(func() bool { return len(localTasks.Get()) == 0 }, func() {
-							ui.Text("暂无本地传输任务。在文件页或相册页选择下载，或在文件页上传文件后会在这里显示进度。").
-								Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-						}, func() {
-							ui.Column().Style(style.Width(style.Fill), style.Gap(theme.Space2)).Children(func() {
-								ui.For(func() []app.FileTransferTask {
-									return localTasks.Get()
-								}, func(task app.FileTransferTask) string {
-									return fmt.Sprintf("%s|%s|%d|%d|%d|%s", task.ID, task.State, task.DoneBytes, task.TotalBytes, int(task.BytesPerSecond), task.ErrorText)
-								}, func(task app.FileTransferTask) {
-									t := task
-									localTaskRow(t, cancelTask, retryTask)
-								})
-							})
-						})
-					}, cardOptions...)
+		components.GridCell(components.GridPlace{ColSpan: 7}, func() {
+			components.Panel(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2)).Children(func() {
+					ui.Text("本地传输").Style(style.FontSize(theme.FontBody), theme.EmphasisWeight(style.Bold), style.Grow(1))
+					ui.Text(func() string { return fmt.Sprintf("%d 个任务", len(localTasks.Get())) }).
+						Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
 				})
+				ui.Show(func() bool { return len(localTasks.Get()) == 0 }, func() {
+					ui.Text("暂无本地传输任务。在文件页或相册页选择下载，或在文件页上传文件后会在这里显示进度。").
+						Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+				}, func() {
+					ui.Column().Style(style.Width(style.Fill), style.Gap(theme.Space2)).Children(func() {
+						ui.For(func() []app.FileTransferTask {
+							return localTasks.Get()
+						}, func(task app.FileTransferTask) string {
+							return fmt.Sprintf("%s|%s|%d|%d|%d|%s", task.ID, task.State, task.DoneBytes, task.TotalBytes, int(task.BytesPerSecond), task.ErrorText)
+						}, func(task app.FileTransferTask) {
+							t := task
+							localTaskRow(t, cancelTask, retryTask)
+						})
+					})
+				})
+			}, cardOptions...)
+		})
 
-				components.GridCell(components.GridPlace{ColSpan: 5}, func() {
-					components.Panel(func() {
-						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2)).Children(func() {
-							ui.Text("设备任务").Style(style.FontSize(theme.FontBody), theme.EmphasisWeight(style.Bold), style.Grow(1))
-							ui.Text(func() string { return fmt.Sprintf("%d 个任务（只读）", len(deviceTasks.Get())) }).
-								Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-						})
-						ui.Show(func() bool { return deviceErr.Get() != "" }, func() {
-							ui.Text(func() string { return "读取设备任务失败: " + deviceErr.Get() }).
-								Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.Danger))
-						})
-						ui.Show(func() bool { return deviceErr.Get() == "" && deviceLoading.Get() }, func() {
-							ui.Text("正在读取设备任务…").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-						})
-						ui.Show(func() bool { return deviceErr.Get() == "" && !deviceLoading.Get() && len(deviceTasks.Get()) == 0 }, func() {
-							ui.Text("设备侧暂无文件任务记录。").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-						})
-						ui.Column().Style(style.Width(style.Fill), style.Gap(theme.Space2)).Children(func() {
-							ui.For(func() []app.DeviceTask {
-								return deviceTasks.Get()
-							}, func(task app.DeviceTask) string { return task.TaskID + "|" + task.Status + "|" + task.Action }, func(task app.DeviceTask) {
-								deviceTaskRow(task)
-							})
-						})
-					}, cardOptions...)
+		components.GridCell(components.GridPlace{ColSpan: 5}, func() {
+			components.Panel(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2)).Children(func() {
+					ui.Text("设备任务").Style(style.FontSize(theme.FontBody), theme.EmphasisWeight(style.Bold), style.Grow(1))
+					ui.Text(func() string { return fmt.Sprintf("%d 个任务（只读）", len(deviceTasks.Get())) }).
+						Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
 				})
-			})
+				ui.Show(func() bool { return deviceErr.Get() != "" }, func() {
+					ui.Text(func() string { return "读取设备任务失败: " + deviceErr.Get() }).
+						Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.Danger))
+				})
+				ui.Show(func() bool { return deviceErr.Get() == "" && deviceLoading.Get() }, func() {
+					ui.Text("正在读取设备任务…").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+				})
+				ui.Show(func() bool { return deviceErr.Get() == "" && !deviceLoading.Get() && len(deviceTasks.Get()) == 0 }, func() {
+					ui.Text("设备侧暂无文件任务记录。").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+				})
+				ui.Column().Style(style.Width(style.Fill), style.Gap(theme.Space2)).Children(func() {
+					ui.For(func() []app.DeviceTask {
+						return deviceTasks.Get()
+					}, func(task app.DeviceTask) string { return task.TaskID + "|" + task.Status + "|" + task.Action }, func(task app.DeviceTask) {
+						deviceTaskRow(task)
+					})
+				})
+			}, cardOptions...)
 		})
 	})
 }

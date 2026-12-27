@@ -311,46 +311,107 @@ func (sh *Shell) settings() {
 	})
 
 	cardOptions := sh.cardGlassOptions()
-	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Padding(theme.PaddingPage), s.Gap(theme.GapSection)).Children(func() {
-			ui.Column().Style(s.Gap(theme.GapFormRow)).Children(func() {
-				ui.Text("设置").Style(s.FontSize(theme.FontHeading), theme.EmphasisWeight(s.Bold))
-				ui.Text("外观配置保存在程序同级目录的 config.json，修改后立即生效").Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
-			})
-
-			components.Panel(func() {
-				ui.Text("主题模式").Style(s.FontSize(theme.FontBody), theme.EmphasisWeight(s.Bold))
-				ui.Text(func() string { return themeModeDescription(sh.appearance.Get().ThemeMode) }).
-					Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space2)).Children(func() {
-					for _, item := range themeModes {
-						mode := item.ID
-						modeButton(item.Label, func() bool { return sh.appearance.Get().ThemeMode == mode }, func() { applyThemeMode(mode) })
-					}
-				})
-			}, cardOptions...)
-
-			components.Panel(func() {
-				ui.Text("背景壁纸").Style(s.FontSize(theme.FontBody), theme.EmphasisWeight(s.Bold))
-				ui.Text(func() string { return backgroundModeDescription(sh.appearance.Get().Background) }).
-					Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
-
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space2)).Children(func() {
-					for _, item := range backgroundModes {
-						mode := item.ID
-						modeButton(item.Label, func() bool { return sh.appearance.Get().Background == mode }, func() { applyMode(mode) })
-					}
+	components.PageScroll(func() {
+		components.GridCell(components.GridPlace{ColSpan: 12}, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.GapSection)).Children(func() {
+				ui.Column().Style(s.Gap(theme.GapFormRow)).Children(func() {
+					ui.Text("设置").Style(s.FontSize(theme.FontHeading), theme.EmphasisWeight(s.Bold))
+					ui.Text("外观配置保存在程序同级目录的 config.json，修改后立即生效").Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 				})
 
-				ui.Show(func() bool {
-					return sh.appearance.Get().Background == app.BackgroundImage
-				}, func() {
+				components.Panel(func() {
+					ui.Text("主题模式").Style(s.FontSize(theme.FontBody), theme.EmphasisWeight(s.Bold))
+					ui.Text(func() string { return themeModeDescription(sh.appearance.Get().ThemeMode) }).
+						Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space2)).Children(func() {
+						for _, item := range themeModes {
+							mode := item.ID
+							modeButton(item.Label, func() bool { return sh.appearance.Get().ThemeMode == mode }, func() { applyThemeMode(mode) })
+						}
+					})
+				}, cardOptions...)
+
+				components.Panel(func() {
+					ui.Text("背景壁纸").Style(s.FontSize(theme.FontBody), theme.EmphasisWeight(s.Bold))
+					ui.Text(func() string { return backgroundModeDescription(sh.appearance.Get().Background) }).
+						Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
+
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space2)).Children(func() {
+						for _, item := range backgroundModes {
+							mode := item.ID
+							modeButton(item.Label, func() bool { return sh.appearance.Get().Background == mode }, func() { applyMode(mode) })
+						}
+					})
+
+					ui.Show(func() bool {
+						return sh.appearance.Get().Background == app.BackgroundImage
+					}, func() {
+						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space2)).Children(func() {
+							ui.Text("图片路径").Style(s.FontSize(theme.FontLabel), s.NoShrink(true))
+							input := ui.TextInput(wallpaperPath).Placeholder("输入 PNG、JPEG 或 GIF 图片的本地路径")
+							input.OnSubmit(applyWallpaper)
+							input.Label("壁纸图片路径")
+							input.Style(
+								s.Grow(1),
+								s.MinWidth(0),
+								s.FontSize(theme.FontLabel),
+								s.Padding(theme.Space2, theme.Space3),
+								s.Radius(theme.RadiusSmall),
+								s.BorderWidth(theme.BorderWidthThin),
+								s.BorderColor(theme.CardBorder),
+								s.Background(s.Palette.Surface),
+							)
+							components.SoftButton("浏览", browseWallpaper)
+							components.SoftButton("应用图片", applyWallpaper)
+						})
+					})
+				}, cardOptions...)
+
+				components.Panel(func() {
+					ui.Text("界面字体").Style(s.FontSize(theme.FontBody), theme.EmphasisWeight(s.Bold))
+					ui.Text("点击推荐字体立即生效，也可在列表中输入关键字筛选字体，或手动输入字体栈后回车").Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
+
+					ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space2)).Children(func() {
+						for _, preset := range fontPresets {
+							p := preset
+							modeButton(p.Label, func() bool {
+								return theme.ResolveFontStack(sh.appearance.Get().FontFamily) == theme.BuildFontStack(p.Stack)
+							}, func() {
+								fontInput.Set(p.Stack)
+								applyFontStack(theme.BuildFontStack(p.Stack))
+							})
+						}
+					})
+
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space2)).Children(func() {
+						ui.Text("字重").Style(s.FontSize(theme.FontLabel), s.NoShrink(true))
+						for _, preset := range fontWeightPresets {
+							p := preset
+							modeButton(p.Label, func() bool {
+								return app.NormalizeFontWeight(sh.appearance.Get().FontWeight) == p.Weight
+							}, func() { applyFontWeight(p.Weight) })
+						}
+					})
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space3)).Children(func() {
+						ui.Text("字重预览：让每一段回忆清晰可见 MiSans 012345").Style(
+							s.FontSize(theme.FontBody),
+							s.FontWeight(func() s.Weight {
+								cur := sh.appearance.Get()
+								return theme.MapFontWeightForStack(app.NormalizeFontWeight(cur.FontWeight), theme.ResolveFontStack(cur.FontFamily))
+							}),
+							s.TextColor(s.Palette.Text),
+						)
+						ui.Text(func() string {
+							return fmt.Sprintf("当前 %d · 正文与重点文字同步调整", app.NormalizeFontWeight(sh.appearance.Get().FontWeight))
+						}).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
+					})
+
 					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space2)).Children(func() {
-						ui.Text("图片路径").Style(s.FontSize(theme.FontLabel), s.NoShrink(true))
-						input := ui.TextInput(wallpaperPath).Placeholder("输入 PNG、JPEG 或 GIF 图片的本地路径")
-						input.OnSubmit(applyWallpaper)
-						input.Label("壁纸图片路径")
-						input.Style(
+						ui.Text("字体列表").Style(s.FontSize(theme.FontLabel), s.NoShrink(true))
+						combo := ui.Combobox(fontInput, fontOptions(sh, extraFontFamilies))
+						combo.OnSubmit(applyCustomFont)
+						combo.Label("选择界面字体")
+						combo.Style(
 							s.Grow(1),
 							s.MinWidth(0),
 							s.FontSize(theme.FontLabel),
@@ -360,102 +421,43 @@ func (sh *Shell) settings() {
 							s.BorderColor(theme.CardBorder),
 							s.Background(s.Palette.Surface),
 						)
-						components.SoftButton("浏览", browseWallpaper)
-						components.SoftButton("应用图片", applyWallpaper)
+						components.SoftButton("应用字体", applyCustomFont)
 					})
-				})
-			}, cardOptions...)
 
-			components.Panel(func() {
-				ui.Text("界面字体").Style(s.FontSize(theme.FontBody), theme.EmphasisWeight(s.Bold))
-				ui.Text("点击推荐字体立即生效，也可在列表中输入关键字筛选字体，或手动输入字体栈后回车").Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
-
-				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space2)).Children(func() {
-					for _, preset := range fontPresets {
-						p := preset
-						modeButton(p.Label, func() bool {
-							return theme.ResolveFontStack(sh.appearance.Get().FontFamily) == theme.BuildFontStack(p.Stack)
-						}, func() {
-							fontInput.Set(p.Stack)
-							applyFontStack(theme.BuildFontStack(p.Stack))
-						})
-					}
-				})
-
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space2)).Children(func() {
-					ui.Text("字重").Style(s.FontSize(theme.FontLabel), s.NoShrink(true))
-					for _, preset := range fontWeightPresets {
-						p := preset
-						modeButton(p.Label, func() bool {
-							return app.NormalizeFontWeight(sh.appearance.Get().FontWeight) == p.Weight
-						}, func() { applyFontWeight(p.Weight) })
-					}
-				})
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space3)).Children(func() {
-					ui.Text("字重预览：让每一段回忆清晰可见 MiSans 012345").Style(
-						s.FontSize(theme.FontBody),
-						s.FontWeight(func() s.Weight {
-							cur := sh.appearance.Get()
-							return theme.MapFontWeightForStack(app.NormalizeFontWeight(cur.FontWeight), theme.ResolveFontStack(cur.FontFamily))
-						}),
-						s.TextColor(s.Palette.Text),
-					)
-					ui.Text(func() string {
-						return fmt.Sprintf("当前 %d · 正文与重点文字同步调整", app.NormalizeFontWeight(sh.appearance.Get().FontWeight))
-					}).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
-				})
-
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space2)).Children(func() {
-					ui.Text("字体列表").Style(s.FontSize(theme.FontLabel), s.NoShrink(true))
-					combo := ui.Combobox(fontInput, fontOptions(sh, extraFontFamilies))
-					combo.OnSubmit(applyCustomFont)
-					combo.Label("选择界面字体")
-					combo.Style(
-						s.Grow(1),
-						s.MinWidth(0),
-						s.FontSize(theme.FontLabel),
-						s.Padding(theme.Space2, theme.Space3),
-						s.Radius(theme.RadiusSmall),
-						s.BorderWidth(theme.BorderWidthThin),
-						s.BorderColor(theme.CardBorder),
-						s.Background(s.Palette.Surface),
-					)
-					components.SoftButton("应用字体", applyCustomFont)
-				})
-
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space2)).Children(func() {
-					components.SoftButton("选择字体文件", browseFontFile)
-					ui.Text(func() string {
-						if path := sh.appearance.Get().FontFile; path != "" {
-							return "已从文件加载: " + path
-						}
-						return "支持从本地 TTF、OTF、TTC 字体文件加载"
-					}).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
-				})
-				ui.Text("MiSans 字体版权归小米科技有限责任公司所有，按 MiSans 字体知识产权许可协议使用；程序启动时自动加载 fonts 目录中的字体文件。").
-					Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
-			}, cardOptions...)
-
-			components.Panel(func() {
-				ui.Text("玻璃与遮罩").Style(s.FontSize(theme.FontBody), theme.EmphasisWeight(s.Bold))
-				ui.Text("卡片不透明度作用于侧栏、状态栏与信息卡片，模糊半径作用于背景底面与各面板").Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
-				sliderField("光晕强度", glowStrength, 0, 1, percentText)
-				sliderField("背景遮罩浓度", washOpacity, 0, 1, percentText)
-				sliderField("卡片不透明度", cardOpacity, 0, 1, percentText)
-				sliderField("毛玻璃模糊半径", blurRadius, 0, float64(theme.MaxGlassBlurRadius), radiusText)
-
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space2)).Children(func() {
-					components.SoftButton("立即保存", func() { saveNow("") })
-					components.SoftButton("恢复默认外观", resetDefaults)
-					ui.Text(func() string { return status.Get().Text }).
-						Style(s.FontSize(theme.FontCaption), s.Dynamic(func() s.Attr {
-							if status.Get().IsError {
-								return s.TextColor(s.Palette.Danger)
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space2)).Children(func() {
+						components.SoftButton("选择字体文件", browseFontFile)
+						ui.Text(func() string {
+							if path := sh.appearance.Get().FontFile; path != "" {
+								return "已从文件加载: " + path
 							}
-							return s.TextColor(s.Palette.TextMuted)
-						}))
-				})
-			}, cardOptions...)
+							return "支持从本地 TTF、OTF、TTC 字体文件加载"
+						}).Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
+					})
+					ui.Text("MiSans 字体版权归小米科技有限责任公司所有，按 MiSans 字体知识产权许可协议使用；程序启动时自动加载 fonts 目录中的字体文件。").
+						Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
+				}, cardOptions...)
+
+				components.Panel(func() {
+					ui.Text("玻璃与遮罩").Style(s.FontSize(theme.FontBody), theme.EmphasisWeight(s.Bold))
+					ui.Text("卡片不透明度作用于侧栏、状态栏与信息卡片，模糊半径作用于背景底面与各面板").Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
+					sliderField("光晕强度", glowStrength, 0, 1, percentText)
+					sliderField("背景遮罩浓度", washOpacity, 0, 1, percentText)
+					sliderField("卡片不透明度", cardOpacity, 0, 1, percentText)
+					sliderField("毛玻璃模糊半径", blurRadius, 0, float64(theme.MaxGlassBlurRadius), radiusText)
+
+					ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space2)).Children(func() {
+						components.SoftButton("立即保存", func() { saveNow("") })
+						components.SoftButton("恢复默认外观", resetDefaults)
+						ui.Text(func() string { return status.Get().Text }).
+							Style(s.FontSize(theme.FontCaption), s.Dynamic(func() s.Attr {
+								if status.Get().IsError {
+									return s.TextColor(s.Palette.Danger)
+								}
+								return s.TextColor(s.Palette.TextMuted)
+							}))
+					})
+				}, cardOptions...)
+			})
 		})
 	})
 }

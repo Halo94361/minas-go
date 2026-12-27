@@ -122,7 +122,7 @@ cmd/minas-go  ->  internal/ui  ->  internal/app  ->  internal/nas
 ## 前端实现约定
 
 - 页面位于 `internal/ui/views`，按相册、文件、任务、插件、设置拆分。
-- 右侧应用区统一按 12 列网格定位（`components.PageGrid`、`PageGridFill`、`GridCell`、`GridCellDynamic`）：工具栏、主内容、详情等区域分别占据完整网格单元，横平竖直；页面内容放在 `components.Panel` 底层卡片内，不在没有底部卡片的裸区域堆叠元素；功能按钮通过 `components.ToolGroup` 按用途分区（操作、位置、排序、显示、视图、选择、批量操作）；列表表头与数据行共用同一套 CSS Grid 列轨道（`style.Columns` + `style.Tracks` 固定列宽），保证不同条目横向列对齐。
+- 右侧应用区统一按 12 列网格定位（`components.PageScroll`、`PageFill`、`PageGrid`、`GridCell`、`GridCellDynamic`）：所有页面经统一外边距进入功能区，工具栏、主内容、详情等区域分别占据完整网格单元，横平竖直；工具栏按钮容器按固定列跨度排在整行内，同行等高、同列对齐；页面内容放在 `components.Panel` 底层卡片内，不在没有底部卡片的裸区域堆叠元素；功能按钮通过 `components.ToolGroup` 按用途分区；列表表头与数据行共用同一套 CSS Grid 列轨道（`style.Columns` + `style.Tracks` 固定列宽），类型列使用纯文本对齐，行不高亮时不加边框，保证表头与所有条目文字左缘逐列对齐。
 - 视图按 MyGo 的状态驱动方式编写：视图函数声明布局与组件，MyGo signal 驱动更新，事件回调调用 app 接口或更新 signal。
 - 可复用组件位于 `internal/ui/components`，对外暴露项目内的组件 API，内部调用 CrychicUI。页面通过组件封装实现按钮、输入框、列表、弹窗与提示。
 - 设计 tokens 位于 `internal/ui/theme/tokens.go` 与 `theme.go`，覆盖字号、间距、圆角、布局尺寸、颜色与玻璃参数。字号从 `FontBase` 派生，间距使用 4 DIP 刻度；页面与组件引用 token，不写散装字号与间距字面量。

@@ -388,7 +388,7 @@ func TestFilesOperationsDialogsAndTrashActions(t *testing.T) {
 		app.FileService
 		app.TransferService
 	}{files, files, transfer})
-	tt := ui.NewTester(shell.Home, 1360, 900)
+	tt := ui.NewTester(shell.Home, 1500, 1080)
 	defer tt.Close()
 	tt.Frame()
 	if err := tt.Click("文件"); err != nil {

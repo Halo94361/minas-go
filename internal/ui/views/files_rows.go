@@ -14,6 +14,19 @@ func fileCategoryBadgeLabel(category string) string {
 	return label
 }
 
+func fileCategoryListText(category string) ui.Element {
+	return ui.Text(fileCategoryBadgeLabel(category)).Style(
+		style.FontSize(theme.FontCaption),
+		style.SingleLine(true),
+		style.TextColor(func() style.Color {
+			if category == "folder" {
+				return style.Palette.Accent
+			}
+			return style.Palette.TextMuted
+		}),
+	)
+}
+
 func fileRowSelectionMark(m *filesModel, key string) func() {
 	return func() {
 		ui.Show(m.selectMode.Get, func() {
@@ -63,13 +76,12 @@ func (sh *Shell) fileRow(m *filesModel, entry app.FileEntry) {
 		style.Gap(theme.Space2),
 		style.Align(style.Center),
 		style.Radius(theme.RadiusSmall),
-		style.BorderWidth(theme.BorderWidthThin),
 		style.Dynamic(func() style.Attr {
 			if isSelected() {
-				return style.Of(style.Background(theme.AccentPillBg), style.BorderColor(style.Palette.Accent))
+				return style.Of(style.Background(theme.AccentPillBg))
 			}
 			if hover.Get() {
-				return style.Of(style.Background(style.Palette.SurfaceHover), style.BorderColor(style.Palette.Border))
+				return style.Of(style.Background(style.Palette.SurfaceHover))
 			}
 			return style.Of(style.Background(style.Color{}))
 		}),
@@ -99,7 +111,7 @@ func (sh *Shell) fileRow(m *filesModel, entry app.FileEntry) {
 		sh.fileContextMenu(m, menu, e)
 	}).Children(func() {
 		fileListCell(fileRowSelectionMark(m, key))
-		fileListCell(func() { fileCategoryPill(e.Category) })
+		fileListCell(func() { fileCategoryListText(e.Category) })
 		fileListCell(func() {
 			ui.Text(e.Name).Style(
 				style.FontSize(theme.FontBody), style.SingleLine(true),
@@ -151,10 +163,10 @@ func (sh *Shell) trashRow(m *filesModel, item app.TrashItem) {
 		style.Radius(theme.RadiusSmall),
 		style.Dynamic(func() style.Attr {
 			if m.selected.PeekHas(key) {
-				return style.Of(style.Background(theme.AccentPillBg), style.BorderColor(style.Palette.Accent))
+				return style.Of(style.Background(theme.AccentPillBg))
 			}
 			if hover.Get() {
-				return style.Of(style.Background(style.Palette.SurfaceHover), style.BorderColor(style.Palette.Border))
+				return style.Of(style.Background(style.Palette.SurfaceHover))
 			}
 			return style.Of(style.Background(style.Color{}))
 		}),
@@ -188,7 +200,7 @@ func (sh *Shell) trashRow(m *filesModel, item app.TrashItem) {
 		sh.trashContextMenu(m, menu, it)
 	}).Children(func() {
 		fileListCell(fileRowSelectionMark(m, key))
-		fileListCell(func() { fileCategoryPill(it.Category) })
+		fileListCell(func() { fileCategoryListText(it.Category) })
 		fileListCell(func() {
 			ui.Text(it.Name).Style(
 				style.FontSize(theme.FontBody), style.SingleLine(true),

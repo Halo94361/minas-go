@@ -184,32 +184,31 @@ func (sh *Shell) album() {
 }
 
 func (sh *Shell) albumTimelinePane(m *albumModel, ctrl *albumBatchController, setFilter func(string), refreshAll func()) {
-	ui.Column().Style(
-		style.Width(style.Fill),
-		style.Height(style.Fill),
-		style.Gap(theme.Space3),
-		style.MinHeight(0),
-		components.PageSwitchStyle(),
-	).Children(func() {
-		sh.albumToolbarPanel(m, ctrl, setFilter, refreshAll)
-		ui.Box().Style(
-			style.Width(style.Fill),
-			style.Grow(1),
-			style.MinHeight(0),
-		).Children(func() {
-			ui.Show(func() bool { return m.errTextSig.Get() != "" }, func() {
-				components.ErrorState("无法读取相册数据", m.errTextSig.Peek(), "确认设备在线、证书有效，并检查相册目录权限。", func() {
-					m.resetContent()
-					m.reloadTick.Update(func(n int) int { return n + 1 })
-				})
-			}, func() {
-				ui.Show(func() bool { return !m.readySig.Get() }, func() {
-					components.LoadingState("正在读取相册时间线", "通过局域网加载按天分组的媒体记录")
+	components.PageFill(func() {
+		components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 12, RowStart: 1, RowSpan: 1}, func() {
+			sh.albumToolbarPanel(m, ctrl, setFilter, refreshAll)
+		})
+		components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 12, RowStart: 2, RowSpan: 1}, func() {
+			ui.Box().Style(
+				style.Width(style.Fill),
+				style.Height(style.Fill),
+				style.MinHeight(0),
+				components.PageSwitchStyle(),
+			).Children(func() {
+				ui.Show(func() bool { return m.errTextSig.Get() != "" }, func() {
+					components.ErrorState("无法读取相册数据", m.errTextSig.Peek(), "确认设备在线、证书有效，并检查相册目录权限。", func() {
+						m.resetContent()
+						m.reloadTick.Update(func(n int) int { return n + 1 })
+					})
 				}, func() {
-					ui.Show(func() bool { return len(m.rowsSig.Get()) == 0 }, func() {
-						components.EmptyState("当前筛选下暂无照片", "可以切换全部、照片或视频筛选，或点击刷新重新加载。")
+					ui.Show(func() bool { return !m.readySig.Get() }, func() {
+						components.LoadingState("正在读取相册时间线", "通过局域网加载按天分组的媒体记录")
 					}, func() {
-						albumVirtualList(sh, m, ctrl)
+						ui.Show(func() bool { return len(m.rowsSig.Get()) == 0 }, func() {
+							components.EmptyState("当前筛选下暂无照片", "可以切换全部、照片或视频筛选，或点击刷新重新加载。")
+						}, func() {
+							albumVirtualList(sh, m, ctrl)
+						})
 					})
 				})
 			})

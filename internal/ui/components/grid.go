@@ -62,9 +62,32 @@ func GridCellDynamic(place func() GridPlace, content func()) ui.Element {
 	return ui.Box().Style(attrs...).Children(content)
 }
 
+// PageScroll 创建统一的滚动页面容器：外层留白一致，内部使用 12 列页面网格。
+func PageScroll(content func()) ui.Element {
+	return ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Padding(theme.PaddingPage)).Children(func() {
+			PageGrid(content)
+		})
+	})
+}
+
+// PageFill 创建统一的填充页面容器：外层留白一致，内部使用占满高度的 12 列页面网格。
+func PageFill(content func()) ui.Element {
+	return ui.Box().Style(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.MinHeight(0),
+		s.Padding(theme.PaddingPage),
+	).Children(func() {
+		PageGridFill(content)
+	})
+}
+
 // ToolGroup 渲染带标题的分区容器，把功能按钮按组归拢在同一网格区域内。
 func ToolGroup(label string, content func()) ui.Element {
 	return ui.Column().Style(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
 		s.Padding(theme.Space2),
 		s.Gap(theme.Space1),
 		s.Radius(theme.RadiusMedium),

@@ -119,59 +119,57 @@ func (sh *Shell) albumPickerContent(svc app.AlbumService, m *albumModel) {
 		return a.ErrText == b.ErrText && slices.Equal(a.Items, b.Items)
 	})
 
-	ui.Column().Style(
-		style.Width(style.Fill),
-		style.Height(style.Fill),
-		style.Gap(theme.Space3),
-		style.MinHeight(0),
-		components.PageSwitchStyle(),
-	).Children(func() {
-		components.Panel(func() {
-			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space3)).Children(func() {
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space1)).Children(func() {
-					ui.Row().Style(style.Align(style.Center), style.Gap(theme.Space3)).Children(func() {
-						ui.Text("相册").Style(style.FontSize(theme.FontHeading), theme.EmphasisWeight(style.Bold))
-						components.StatusBadge("局域网直连", true)
-					})
-					ui.Text(func() string {
-						if !loadedSig.Get() {
-							return "正在读取设备上的相册分类"
-						}
-						groups := buildAlbumPickerGroups(itemsSig.Get())
-						total := 0
-						emptyCount := 0
-						for _, g := range groups {
-							if g.IsEmptySet {
-								emptyCount = len(g.Items)
-							} else {
-								total += len(g.Items)
+	components.PageFill(func() {
+		components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 12, RowStart: 1, RowSpan: 1}, func() {
+			components.Panel(func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space3)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space1)).Children(func() {
+						ui.Row().Style(style.Align(style.Center), style.Gap(theme.Space3)).Children(func() {
+							ui.Text("相册").Style(style.FontSize(theme.FontHeading), theme.EmphasisWeight(style.Bold))
+							components.StatusBadge("局域网直连", true)
+						})
+						ui.Text(func() string {
+							if !loadedSig.Get() {
+								return "正在读取设备上的相册分类"
 							}
-						}
-						return fmt.Sprintf("先选择要浏览的相册 · %d 个可用相册，%d 个空相册已单独归类", total, emptyCount)
-					}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+							groups := buildAlbumPickerGroups(itemsSig.Get())
+							total := 0
+							emptyCount := 0
+							for _, g := range groups {
+								if g.IsEmptySet {
+									emptyCount = len(g.Items)
+								} else {
+									total += len(g.Items)
+								}
+							}
+							return fmt.Sprintf("先选择要浏览的相册 · %d 个可用相册，%d 个空相册已单独归类", total, emptyCount)
+						}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+					})
+					components.SoftButton("刷新", func() {
+						svc.InvalidateAlbum()
+						errSig.Set("")
+						reloadTick.Update(func(n int) int { return n + 1 })
+					}).Style(style.NoShrink(true))
 				})
-				components.SoftButton("刷新", func() {
-					svc.InvalidateAlbum()
-					errSig.Set("")
-					reloadTick.Update(func(n int) int { return n + 1 })
-				}).Style(style.NoShrink(true))
-			})
-		}, sh.cardGlassOptions()...)
+			}, sh.cardGlassOptions()...)
+		})
 
-		ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-			ui.Show(func() bool { return errSig.Get() != "" }, func() {
-				components.ErrorState("无法读取相册列表", errSig.Peek(), "确认设备在线、证书有效后重试。", func() {
-					errSig.Set("")
-					reloadTick.Update(func(n int) int { return n + 1 })
-				})
-			}, func() {
-				ui.Show(func() bool { return !loadedSig.Get() }, func() {
-					components.LoadingState("正在读取相册列表", "通过局域网获取系统、备份与智能分类相册")
+		components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 12, RowStart: 2, RowSpan: 1}, func() {
+			ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinHeight(0), components.PageSwitchStyle()).Children(func() {
+				ui.Show(func() bool { return errSig.Get() != "" }, func() {
+					components.ErrorState("无法读取相册列表", errSig.Peek(), "确认设备在线、证书有效后重试。", func() {
+						errSig.Set("")
+						reloadTick.Update(func(n int) int { return n + 1 })
+					})
 				}, func() {
-					ui.Show(func() bool { return len(itemsSig.Get()) == 0 }, func() {
-						components.EmptyState("设备上暂无相册", "可以点击右上角刷新重新获取相册列表。")
+					ui.Show(func() bool { return !loadedSig.Get() }, func() {
+						components.LoadingState("正在读取相册列表", "通过局域网获取系统、备份与智能分类相册")
 					}, func() {
-						sh.albumPickerScroll(m, itemsSig)
+						ui.Show(func() bool { return len(itemsSig.Get()) == 0 }, func() {
+							components.EmptyState("设备上暂无相册", "可以点击右上角刷新重新获取相册列表。")
+						}, func() {
+							sh.albumPickerScroll(m, itemsSig)
+						})
 					})
 				})
 			})

@@ -125,59 +125,90 @@ func dashboardContent(service app.DashboardService, snap *ui.Async[app.Dashboard
 		}
 	})
 
-	ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-		ui.Column().Style(
+	cardOptions := sh.cardGlassOptions()
+	summary := summaryCards(snap, history, cardOptions)
+	main := mainCards(snap, history, cardOptions)
+	diskBlock := func(grow bool) {
+		card := components.DiskListCard(func() []app.DiskInfo {
+			return snap.Get().Storage.Disks
+		}, func() int {
+			return snap.Get().Storage.HealthScore
+		}, cardOptions...)
+		if grow {
+			card = card.Style(style.Height(style.Fill))
+		}
+	}
+	accessBlock := func() { sh.overviewAccessSection(cardOptions) }
+	gridItems := func(items []components.RatioItem, spans []int) {
+		ui.Box().Style(
 			style.Width(style.Fill),
-			style.Padding(theme.PaddingPage),
-			style.Gap(theme.GapSection),
+			style.Columns(style.Repeat(theme.PageGridColumns, style.Fr(1))),
+			style.Gap(theme.PageGridGap),
+			style.Align(style.Stretch),
 		).Children(func() {
-			cardOptions := sh.cardGlassOptions()
-			overviewHeader(snap, pollErr, cardOptions)
-			components.InfoCard("系统与证书", func() []components.InfoItem {
-				return systemInfoItems(snap.Get(), runtimeStatus.Get())
-			}, cardOptions...)
-			summary := summaryCards(snap, history, cardOptions)
-			main := mainCards(snap, history, cardOptions)
-			diskBlock := func(grow bool) {
-				card := components.DiskListCard(func() []app.DiskInfo {
-					return snap.Get().Storage.Disks
-				}, func() int {
-					return snap.Get().Storage.HealthScore
-				}, cardOptions...)
-				if grow {
-					card = card.Style(style.Grow(1))
+			for index, item := range items {
+				span := theme.PageGridColumns
+				if index < len(spans) {
+					span = spans[index]
 				}
+				current := item
+				components.GridCell(components.GridPlace{ColSpan: span}, func() {
+					if current.Render != nil {
+						current.Render()
+					}
+				})
 			}
-			accessBlock := func() { sh.overviewAccessSection(cardOptions) }
-			components.Breakpoint(
-				func() {
-					ui.Column().Style(style.Width(style.Fill), style.Gap(theme.GapSection)).Children(func() {
-						renderCards(summary)
-						renderCards(main)
-						diskBlock(false)
-						accessBlock()
-					})
-				},
-				func() {
-					ui.Column().Style(style.Width(style.Fill), style.Gap(theme.GapSection)).Children(func() {
-						components.RatioRow(summary[:2])
-						components.RatioRow(summary[2:])
-						renderCards(main)
-						diskBlock(false)
-						accessBlock()
-					})
-				},
-				func() {
-					ui.Column().Style(style.Width(style.Fill), style.Gap(theme.GapSection)).Children(func() {
-						components.RatioRow(summary)
-						components.RatioRow(main)
-						components.RatioRow([]components.RatioItem{
-							{Key: "lan-access", Weight: 1, Render: accessBlock},
-							{Key: "disk-list", Weight: 1.05, Render: func() { diskBlock(true) }},
+		})
+	}
+	ui.Box().Style(
+		style.Width(style.Fill),
+		style.Height(style.Fill),
+		style.Grow(1),
+		style.MinHeight(0),
+		style.MinWidth(0),
+		style.Overflow(style.Clip),
+	).Children(func() {
+		components.PageScroll(func() {
+			components.GridCell(components.GridPlace{ColSpan: 12}, func() {
+				ui.Column().Style(style.Width(style.Fill), style.Gap(theme.GapSection)).Children(func() {
+					overviewHeader(snap, pollErr, cardOptions)
+				})
+			})
+			components.GridCell(components.GridPlace{ColSpan: 12}, func() {
+				components.InfoCard("系统与证书", func() []components.InfoItem {
+					return systemInfoItems(snap.Get(), runtimeStatus.Get())
+				}, cardOptions...)
+			})
+			components.GridCell(components.GridPlace{ColSpan: 12}, func() {
+				components.Breakpoint(
+					func() {
+						ui.Column().Style(style.Width(style.Fill), style.Gap(theme.GapSection)).Children(func() {
+							gridItems(summary, []int{12, 12, 12, 12})
+							gridItems(main, []int{12, 12})
+							diskBlock(false)
+							accessBlock()
 						})
-					})
-				},
-			)
+					},
+					func() {
+						ui.Column().Style(style.Width(style.Fill), style.Gap(theme.GapSection)).Children(func() {
+							gridItems(summary, []int{6, 6, 6, 6})
+							gridItems(main, []int{8, 4})
+							diskBlock(false)
+							accessBlock()
+						})
+					},
+					func() {
+						ui.Column().Style(style.Width(style.Fill), style.Gap(theme.GapSection)).Children(func() {
+							gridItems(summary, []int{3, 3, 3, 3})
+							gridItems(main, []int{8, 4})
+							gridItems([]components.RatioItem{
+								{Key: "lan-access", Render: accessBlock},
+								{Key: "disk-list", Render: func() { diskBlock(true) }},
+							}, []int{6, 6})
+						})
+					},
+				)
+			})
 		})
 	})
 }
