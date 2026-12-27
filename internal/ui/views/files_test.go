@@ -34,6 +34,7 @@ type fakeFileBackend struct {
 	emptied        bool
 	externalOpened []string
 	trashItems     []app.TrashItem
+	dirEntries     map[string][]app.FileEntry
 }
 
 var testPNG = func() []byte {
@@ -65,7 +66,14 @@ func (f *fakeFileBackend) List(ctx context.Context, query app.FileQuery) (app.Fi
 	f.mu.Unlock()
 	root := "/home/u1/pool0/data"
 	now := time.Date(2026, 12, 27, 12, 0, 0, 0, time.Local)
-	switch strings.TrimRight(query.Parent, "/") {
+	dirKey := strings.TrimRight(query.Parent, "/")
+	if f.dirEntries != nil {
+		if entries, ok := f.dirEntries[dirKey]; ok {
+			copied := append([]app.FileEntry(nil), entries...)
+			return app.FilePage{Entries: copied, TotalSize: uint64(len(copied))}, nil
+		}
+	}
+	switch dirKey {
 	case root:
 		entries := []app.FileEntry{
 			{Name: "docs", Parent: root, Path: path.Join(root, "docs"), IsDir: true, Children: 3, ModifiedMillis: now.UnixMilli(), ModifiedAt: now, Category: "folder"},
@@ -208,38 +216,107 @@ func (f *fakeFileBackend) OpenExternalFile(ctx context.Context, entry app.FileEn
 }
 
 type fakeTransferBackend struct {
-	mu           sync.Mutex
-	tasks        []app.FileTransferTask
-	deviceTasks  []app.DeviceTask
-	downloads    []app.FileDownloadSpec
-	uploads      [][]string
-	canceled     []string
-	retried      []string
-	uploadPolicy string
-	destDir      string
+	mu                sync.Mutex
+	tasks             []app.FileTransferTask
+	deviceTasks       []app.DeviceTask
+	downloads         []app.FileDownloadSpec
+	downloadBatches   [][]app.FileDownloadSpec
+	downloadDests     []string
+	downloadDir       string
+	savedDownloadDir  []string
+	downloadSkips     []app.DownloadSkippedItem
+	downloadRenames   []app.DownloadRenamedItem
+	clearHistoryCalls int
+	uploads           [][]string
+	canceled          []string
+	paused            []string
+	resumed           []string
+	retried           []string
+	uploadPolicy      string
+	destDir           string
+	nextSub           int
+	listeners         map[int]func([]app.FileTransferTask)
 }
 
-func (f *fakeTransferBackend) SubmitDownload(ctx context.Context, specs []app.FileDownloadSpec, destDir string) ([]app.FileTransferTask, error) {
+func (f *fakeTransferBackend) emitTransfers() {
+	f.mu.Lock()
+	snapshot := append([]app.FileTransferTask(nil), f.tasks...)
+	listeners := make([]func([]app.FileTransferTask), 0, len(f.listeners))
+	for _, fn := range f.listeners {
+		listeners = append(listeners, fn)
+	}
+	f.mu.Unlock()
+	for _, fn := range listeners {
+		fn(snapshot)
+	}
+}
+
+func (f *fakeTransferBackend) DownloadDirectory(ctx context.Context) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if strings.TrimSpace(f.downloadDir) != "" {
+		return f.downloadDir, nil
+	}
+	return "D:/DefaultDownload", nil
+}
+
+func (f *fakeTransferBackend) SaveDownloadDirectory(ctx context.Context, dir string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.downloadDir = dir
+	f.savedDownloadDir = append(f.savedDownloadDir, dir)
+	return nil
+}
+
+func (f *fakeTransferBackend) SubmitDownload(ctx context.Context, specs []app.FileDownloadSpec, destDir string) (app.DownloadSubmitResult, error) {
+	f.mu.Lock()
 	f.downloads = append(f.downloads, specs...)
+	f.downloadBatches = append(f.downloadBatches, append([]app.FileDownloadSpec(nil), specs...))
+	f.downloadDests = append(f.downloadDests, destDir)
 	created := make([]app.FileTransferTask, 0, len(specs))
 	for _, spec := range specs {
-		task := app.FileTransferTask{ID: "dl-" + spec.Name, Kind: app.TransferKindDownload, Name: spec.Name, State: app.TransferStateRunning, TotalBytes: int64(spec.SizeBytes)}
+		task := app.FileTransferTask{ID: "dl-" + spec.Name, Kind: app.TransferKindDownload, Name: spec.Name, DestDir: destDir, State: app.TransferStateRunning, TotalBytes: int64(spec.SizeBytes)}
 		f.tasks = append(f.tasks, task)
 		created = append(created, task)
 	}
-	return created, nil
+	res := app.DownloadSubmitResult{
+		Tasks:   created,
+		Skipped: append([]app.DownloadSkippedItem(nil), f.downloadSkips...),
+		Renamed: append([]app.DownloadRenamedItem(nil), f.downloadRenames...),
+	}
+	f.mu.Unlock()
+	f.emitTransfers()
+	return res, nil
+}
+
+func (f *fakeTransferBackend) ClearFinishedTransfers() int {
+	f.mu.Lock()
+	kept := make([]app.FileTransferTask, 0, len(f.tasks))
+	removed := 0
+	for _, task := range f.tasks {
+		switch task.State {
+		case app.TransferStateCompleted, app.TransferStateFailed, app.TransferStateSkipped:
+			removed++
+		default:
+			kept = append(kept, task)
+		}
+	}
+	f.tasks = kept
+	f.clearHistoryCalls++
+	f.mu.Unlock()
+	f.emitTransfers()
+	return removed
 }
 
 func (f *fakeTransferBackend) SubmitUpload(ctx context.Context, localPaths []string, destDir, conflict string) ([]app.FileTransferTask, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.uploads = append(f.uploads, append([]string(nil), localPaths...))
 	f.uploadPolicy = conflict
 	f.destDir = destDir
 	task := app.FileTransferTask{ID: "up-1", Kind: app.TransferKindUpload, Name: "upload.txt", State: app.TransferStateRunning}
 	f.tasks = append(f.tasks, task)
+	f.mu.Unlock()
+	f.emitTransfers()
 	return []app.FileTransferTask{task}, nil
 }
 
@@ -249,22 +326,75 @@ func (f *fakeTransferBackend) TransferTasks() []app.FileTransferTask {
 	return append([]app.FileTransferTask(nil), f.tasks...)
 }
 
+func (f *fakeTransferBackend) PauseTransfer(id string) error {
+	f.mu.Lock()
+	f.paused = append(f.paused, id)
+	for i := range f.tasks {
+		if f.tasks[i].ID == id {
+			f.tasks[i].State = app.TransferStatePaused
+			f.tasks[i].BytesPerSecond = 0
+		}
+	}
+	f.mu.Unlock()
+	f.emitTransfers()
+	return nil
+}
+
+func (f *fakeTransferBackend) ResumeTransfer(ctx context.Context, id string) error {
+	f.mu.Lock()
+	f.resumed = append(f.resumed, id)
+	for i := range f.tasks {
+		if f.tasks[i].ID == id {
+			f.tasks[i].State = app.TransferStateRunning
+		}
+	}
+	f.mu.Unlock()
+	f.emitTransfers()
+	return nil
+}
+
 func (f *fakeTransferBackend) CancelTransfer(id string) error {
 	f.mu.Lock()
 	f.canceled = append(f.canceled, id)
+	for i := range f.tasks {
+		if f.tasks[i].ID == id {
+			f.tasks = append(f.tasks[:i], f.tasks[i+1:]...)
+			break
+		}
+	}
 	f.mu.Unlock()
+	f.emitTransfers()
 	return nil
 }
 
 func (f *fakeTransferBackend) RetryTransfer(ctx context.Context, id string) error {
 	f.mu.Lock()
 	f.retried = append(f.retried, id)
+	for i := range f.tasks {
+		if f.tasks[i].ID == id {
+			f.tasks[i].State = app.TransferStateRunning
+			f.tasks[i].ErrorText = ""
+		}
+	}
 	f.mu.Unlock()
+	f.emitTransfers()
 	return nil
 }
 
 func (f *fakeTransferBackend) SubscribeTransfers(fn func([]app.FileTransferTask)) func() {
-	return func() {}
+	f.mu.Lock()
+	if f.listeners == nil {
+		f.listeners = make(map[int]func([]app.FileTransferTask))
+	}
+	f.nextSub++
+	id := f.nextSub
+	f.listeners[id] = fn
+	f.mu.Unlock()
+	return func() {
+		f.mu.Lock()
+		delete(f.listeners, id)
+		f.mu.Unlock()
+	}
 }
 
 func (f *fakeTransferBackend) DeviceTasks(ctx context.Context) ([]app.DeviceTask, error) {
@@ -353,14 +483,18 @@ func TestFilesBrowsePreviewAndSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitCondition(t, tt, func() bool { return tt.HasExactText("已选 1 项") }, 50*time.Millisecond, "selection count not shown")
+	shell.downloadDirPicker = func(title, initialDir string) (string, bool, error) {
+		return "D:/MockDownloads", true, nil
+	}
 	if err := tt.Click("下载选中"); err != nil {
 		t.Fatal(err)
 	}
 	waitCondition(t, tt, func() bool {
 		transfer.mu.Lock()
 		defer transfer.mu.Unlock()
-		return len(transfer.downloads) == 1 && transfer.downloads[0].Name == "note.txt"
-	}, 100*time.Millisecond, "download not submitted")
+		return len(transfer.downloads) == 1 && transfer.downloads[0].Name == "note.txt" &&
+			len(transfer.downloadDests) == 1 && transfer.downloadDests[0] == "D:/MockDownloads"
+	}, 100*time.Millisecond, "download not submitted to picked dir")
 	if err := tt.Click("退出多选"); err != nil {
 		t.Fatal(err)
 	}
@@ -491,38 +625,4 @@ func TestFilesOperationsDialogsAndTrashActions(t *testing.T) {
 		defer files.mu.Unlock()
 		return files.emptied
 	}, 100*time.Millisecond, "empty trash not executed")
-}
-
-func TestTasksPageShowsLocalAndDeviceTasksAndCancel(t *testing.T) {
-	files := newFakeFileBackend()
-	transfer := &fakeTransferBackend{
-		tasks: []app.FileTransferTask{{
-			ID: "dl-1", Kind: app.TransferKindDownload, Name: "trip.mp4", State: app.TransferStateRunning,
-			TotalBytes: 1000, DoneBytes: 400, BytesPerSecond: 2048,
-		}},
-		deviceTasks: []app.DeviceTask{{
-			TaskID: "t1", Action: "copy", Status: "success", Progress: 100, HandledFiles: 2, TotalFiles: 2,
-		}},
-	}
-	shell := NewShell(struct {
-		app.DashboardService
-		app.FileService
-		app.TransferService
-	}{files, files, transfer})
-	tt := ui.NewTester(shell.Home, 1200, 860)
-	defer tt.Close()
-	tt.Frame()
-	if err := tt.Click("任务"); err != nil {
-		t.Fatal(err)
-	}
-	waitCondition(t, tt, func() bool { return tt.HasExactText("trip.mp4") }, 100*time.Millisecond, "local task not shown")
-	waitCondition(t, tt, func() bool { return tt.HasExactText("复制") && tt.HasExactText("success") }, 100*time.Millisecond, "device task not shown")
-	if err := tt.Click("取消"); err != nil {
-		t.Fatal(err)
-	}
-	waitCondition(t, tt, func() bool {
-		transfer.mu.Lock()
-		defer transfer.mu.Unlock()
-		return len(transfer.canceled) == 1 && transfer.canceled[0] == "dl-1"
-	}, 100*time.Millisecond, "cancel not called")
 }

@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -22,6 +21,7 @@ const (
 
 	TransferStatePending   = "pending"
 	TransferStateRunning   = "running"
+	TransferStatePaused    = "paused"
 	TransferStateCompleted = "completed"
 	TransferStateFailed    = "failed"
 	TransferStateCanceled  = "canceled"
@@ -30,6 +30,9 @@ const (
 	TransferConflictSkip      = "skip"
 	TransferConflictRename    = "rename"
 	TransferConflictOverwrite = "overwrite"
+
+	DownloadSkipSameSize = "同名且大小相同"
+	DownloadSkipQueued   = "已在下载队列中"
 )
 
 const (
@@ -53,15 +56,38 @@ type FileTransferTask struct {
 	BytesPerSecond float64   `json:"bytes_per_second"`
 	State          string    `json:"state"`
 	ErrorText      string    `json:"error_text,omitempty"`
+	Note           string    `json:"note,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
 }
 
-// FileDownloadSpec 描述一次下载请求中的单个文件。
+// FileDownloadSpec 描述一次下载请求中的单个文件或文件夹。
 type FileDownloadSpec struct {
 	Path      string
 	Name      string
 	SizeBytes uint64
+	IsDir     bool
+}
+
+// DownloadSkippedItem 记录因同名同大小已存在或已在队列中而跳过的下载项。
+type DownloadSkippedItem struct {
+	Name      string
+	LocalPath string
+	Reason    string
+}
+
+// DownloadRenamedItem 记录因本地同名但大小不同等原因自动改名的下载项。
+type DownloadRenamedItem struct {
+	OriginalName string
+	NewName      string
+	LocalPath    string
+}
+
+// DownloadSubmitResult 描述一次下载提交的新增任务、跳过项与重命名项。
+type DownloadSubmitResult struct {
+	Tasks   []FileTransferTask
+	Skipped []DownloadSkippedItem
+	Renamed []DownloadRenamedItem
 }
 
 // DeviceTask 是任务页展示的设备侧任务摘要。
@@ -83,20 +109,27 @@ type DeviceTask struct {
 	Active       bool
 }
 
-// TransferService 提供本地上传下载队列与设备任务读取用例。
+// TransferService 提供本地上传下载队列、下载目录记忆与设备任务读取用例。
 type TransferService interface {
-	SubmitDownload(ctx context.Context, specs []FileDownloadSpec, destDir string) ([]FileTransferTask, error)
+	SubmitDownload(ctx context.Context, specs []FileDownloadSpec, destDir string) (DownloadSubmitResult, error)
 	SubmitUpload(ctx context.Context, localPaths []string, destDir, conflict string) ([]FileTransferTask, error)
+	DownloadDirectory(ctx context.Context) (string, error)
+	SaveDownloadDirectory(ctx context.Context, dir string) error
 	TransferTasks() []FileTransferTask
+	PauseTransfer(id string) error
+	ResumeTransfer(ctx context.Context, id string) error
 	CancelTransfer(id string) error
+	ClearFinishedTransfers() int
 	RetryTransfer(ctx context.Context, id string) error
 	SubscribeTransfers(fn func([]FileTransferTask)) func()
 	DeviceTasks(ctx context.Context) ([]DeviceTask, error)
 }
 
 type transferTaskEntry struct {
-	task   FileTransferTask
-	cancel context.CancelFunc
+	task       FileTransferTask
+	cancel     context.CancelFunc
+	workerDone chan struct{}
+	runID      uint64
 }
 
 type transferPersistFile struct {
@@ -157,16 +190,26 @@ func (st *transferState) loadFromDisk() {
 	if json.Unmarshal(data, &persisted) != nil {
 		return
 	}
+	changed := false
 	for _, task := range persisted.Tasks {
+		if task.ID == "" || task.State == TransferStateCanceled {
+			changed = true
+			continue
+		}
 		if task.State == TransferStateRunning || task.State == TransferStatePending {
 			task.State = TransferStateFailed
 			task.ErrorText = "上次任务未完成，可重试"
 			task.BytesPerSecond = 0
+			changed = true
 		}
-		if task.ID == "" {
-			continue
+		if task.State == TransferStatePaused {
+			task.BytesPerSecond = 0
+			syncDownloadPartProgress(&task)
 		}
 		st.entries = append(st.entries, &transferTaskEntry{task: task})
+	}
+	if changed {
+		st.persistLocked()
 	}
 }
 
@@ -176,6 +219,9 @@ func (st *transferState) persistLocked() {
 	}
 	tasks := make([]FileTransferTask, 0, len(st.entries))
 	for _, entry := range st.entries {
+		if entry.task.State == TransferStateCanceled {
+			continue
+		}
 		task := entry.task
 		task.BytesPerSecond = 0
 		tasks = append(tasks, task)
@@ -197,9 +243,48 @@ func (st *transferState) persistLocked() {
 func (st *transferState) snapshotLocked() []FileTransferTask {
 	out := make([]FileTransferTask, 0, len(st.entries))
 	for _, entry := range st.entries {
+		if entry.task.State == TransferStateCanceled {
+			continue
+		}
 		out = append(out, entry.task)
 	}
 	return out
+}
+
+func syncDownloadPartProgress(task *FileTransferTask) {
+	if task.Kind != TransferKindDownload || strings.TrimSpace(task.LocalPath) == "" {
+		return
+	}
+	info, err := os.Stat(task.LocalPath + ".part")
+	if err != nil || info.IsDir() {
+		return
+	}
+	size := info.Size()
+	if task.TotalBytes > 0 && size > task.TotalBytes {
+		size = task.TotalBytes
+	}
+	task.DoneBytes = size
+}
+
+func transferWorkerActiveLocked(entry *transferTaskEntry) bool {
+	if entry == nil || entry.workerDone == nil {
+		return false
+	}
+	select {
+	case <-entry.workerDone:
+		return false
+	default:
+		return true
+	}
+}
+
+func (st *transferState) removeEntryLocked(id string) {
+	for i, entry := range st.entries {
+		if entry.task.ID == id {
+			st.entries = append(st.entries[:i], st.entries[i+1:]...)
+			return
+		}
+	}
 }
 
 func (st *transferState) notifyLocked() []func([]FileTransferTask) {
@@ -243,13 +328,21 @@ func (st *transferState) newIDLocked(now time.Time) string {
 }
 
 func (st *transferState) appendLocked(task FileTransferTask) {
+	st.insertEntryLocked(task)
+	st.persistLocked()
+}
+
+func (st *transferState) insertEntryLocked(task FileTransferTask) {
 	st.entries = append(st.entries, &transferTaskEntry{task: task})
 	for len(st.entries) > transferHistoryCap {
 		removed := false
 		for i, entry := range st.entries {
-			if entry.task.State != TransferStateRunning {
+			switch entry.task.State {
+			case TransferStateCompleted, TransferStateFailed, TransferStateSkipped:
 				st.entries = append(st.entries[:i], st.entries[i+1:]...)
 				removed = true
+			}
+			if removed {
 				break
 			}
 		}
@@ -257,7 +350,6 @@ func (st *transferState) appendLocked(task FileTransferTask) {
 			break
 		}
 	}
-	st.persistLocked()
 }
 
 func (st *transferState) updateProgress(id string, done, total int64, speed float64) {
@@ -285,7 +377,7 @@ func (st *transferState) updateProgress(id string, done, total int64, speed floa
 func (st *transferState) updateTaskFields(id string, fn func(*FileTransferTask)) {
 	st.mu.Lock()
 	entry := st.findLocked(id)
-	if entry == nil {
+	if entry == nil || entry.task.State != TransferStateRunning {
 		st.mu.Unlock()
 		return
 	}
@@ -293,31 +385,6 @@ func (st *transferState) updateTaskFields(id string, fn func(*FileTransferTask))
 	entry.task.UpdatedAt = st.now()
 	st.persistLocked()
 	st.mu.Unlock()
-}
-
-func (st *transferState) updateState(id string, state, errText string, persist bool) {
-	st.mu.Lock()
-	entry := st.findLocked(id)
-	if entry == nil {
-		st.mu.Unlock()
-		return
-	}
-	entry.task.State = state
-	entry.task.ErrorText = errText
-	entry.task.BytesPerSecond = 0
-	entry.task.UpdatedAt = st.now()
-	if state == TransferStateCompleted {
-		if entry.task.TotalBytes > 0 {
-			entry.task.DoneBytes = entry.task.TotalBytes
-		}
-	}
-	entry.cancel = nil
-	if persist {
-		st.persistLocked()
-	}
-	listeners := st.notifyLocked()
-	st.mu.Unlock()
-	st.emit(listeners)
 }
 
 // TransferTasks 返回当前所有传输任务的快照。
@@ -343,71 +410,66 @@ func (s *Services) SubscribeTransfers(fn func([]FileTransferTask)) func() {
 	}
 }
 
-// SubmitDownload 把设备文件加入下载队列，默认保存到便携 download 目录。
-func (s *Services) SubmitDownload(ctx context.Context, specs []FileDownloadSpec, destDir string) ([]FileTransferTask, error) {
+// SubmitDownload 把设备文件或文件夹加入下载队列；本地同名同大小跳过，同名不同大小自动改名。
+func (s *Services) SubmitDownload(ctx context.Context, specs []FileDownloadSpec, destDir string) (DownloadSubmitResult, error) {
 	if len(specs) == 0 {
-		return nil, wrapAppError(fmt.Errorf("未选择下载文件"), "TRANSFER_EMPTY", "未选择要下载的文件")
+		return DownloadSubmitResult{}, wrapAppError(fmt.Errorf("未选择下载内容"), "TRANSFER_EMPTY", "未选择要下载的文件或文件夹")
 	}
 	if _, err := s.Roots(ctx); err != nil {
-		return nil, err
+		return DownloadSubmitResult{}, err
 	}
 	dir := strings.TrimSpace(destDir)
 	if dir == "" {
-		dir = filepath.Join(s.dataRoot(), "download")
+		remembered, err := s.DownloadDirectory(ctx)
+		if err != nil {
+			return DownloadSubmitResult{}, err
+		}
+		dir = remembered
 	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return DownloadSubmitResult{}, wrapAppError(err, "TRANSFER_DEST", "下载目录路径无效")
+	}
+	dir = filepath.Clean(absDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, wrapAppError(err, "TRANSFER_DEST", "创建下载目录失败")
-	}
-	type preparedDownload struct {
-		name       string
-		devicePath string
-		size       uint64
-	}
-	prepared := make([]preparedDownload, 0, len(specs))
-	for _, spec := range specs {
-		devicePath, pathErr := s.ensureUnderRoots(ctx, spec.Path)
-		if pathErr != nil {
-			return nil, pathErr
-		}
-		name := strings.TrimSpace(spec.Name)
-		if name == "" {
-			name = path.Base(devicePath)
-		}
-		prepared = append(prepared, preparedDownload{name: name, devicePath: devicePath, size: spec.SizeBytes})
+		return DownloadSubmitResult{}, wrapAppError(err, "TRANSFER_DEST", "创建下载目录失败")
 	}
 	st := s.transferState()
-	st.mu.Lock()
-	var created []FileTransferTask
-	now := st.now()
-	for _, item := range prepared {
-		localPath := uniqueLocalDownloadPath(dir, item.name, st)
-		task := FileTransferTask{
-			ID:         st.newIDLocked(now),
-			Kind:       TransferKindDownload,
-			Name:       item.name,
-			SourcePath: item.devicePath,
-			DevicePath: item.devicePath,
-			DestDir:    dir,
-			LocalPath:  localPath,
-			TotalBytes: int64(item.size),
-			State:      TransferStatePending,
-			CreatedAt:  now,
-			UpdatedAt:  now,
+	queuedTaken := func(candidate string) bool {
+		clean := strings.ToLower(filepath.Clean(candidate))
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		for _, entry := range st.entries {
+			switch entry.task.State {
+			case TransferStatePending, TransferStateRunning, TransferStatePaused:
+			default:
+				continue
+			}
+			if entry.task.Kind != TransferKindDownload || entry.task.LocalPath == "" {
+				continue
+			}
+			if strings.ToLower(filepath.Clean(entry.task.LocalPath)) == clean {
+				return true
+			}
 		}
-		st.appendLocked(task)
-		created = append(created, task)
+		return false
 	}
-	listeners := st.notifyLocked()
-	st.mu.Unlock()
-	st.emit(listeners)
+	plan, err := planDownloadBatch(ctx, specs, dir, s.ensureUnderRoots, s.listDownloadFolderPage, queuedTaken)
+	if err != nil {
+		return DownloadSubmitResult{}, err
+	}
+	created, err := st.commitDownloadBatch(plan)
+	if err != nil {
+		return DownloadSubmitResult{}, err
+	}
 	for _, task := range created {
 		go s.runTransferTask(task.ID)
 	}
-	return created, nil
+	return DownloadSubmitResult{Tasks: created, Skipped: plan.skipped, Renamed: plan.renamed}, nil
 }
 
 func uniqueLocalDownloadPath(dir, name string, st *transferState) string {
-	taken := func(candidate string) bool {
+	return nextUniquePlannedPath(dir, name, func(candidate string) bool {
 		if _, err := os.Stat(candidate); err == nil {
 			return true
 		}
@@ -417,20 +479,7 @@ func uniqueLocalDownloadPath(dir, name string, st *transferState) string {
 			}
 		}
 		return false
-	}
-	candidate := filepath.Join(dir, name)
-	if !taken(candidate) {
-		return candidate
-	}
-	ext := filepath.Ext(name)
-	base := strings.TrimSuffix(name, ext)
-	for index := 1; index < 10000; index++ {
-		candidate = filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, index, ext))
-		if !taken(candidate) {
-			return candidate
-		}
-	}
-	return filepath.Join(dir, fmt.Sprintf("%s (%d)%s", base, time.Now().UnixNano(), ext))
+	})
 }
 
 // SubmitUpload 把本地文件加入上传队列。
@@ -508,8 +557,8 @@ func normalizeConflict(conflict string) string {
 	}
 }
 
-// CancelTransfer 取消排队中或进行中的传输任务。
-func (s *Services) CancelTransfer(id string) error {
+// PauseTransfer 暂停排队中或进行中的传输任务；下载保留 .part 供继续时断点续传。
+func (s *Services) PauseTransfer(id string) error {
 	st := s.transferState()
 	st.mu.Lock()
 	entry := st.findLocked(id)
@@ -517,16 +566,18 @@ func (s *Services) CancelTransfer(id string) error {
 		st.mu.Unlock()
 		return wrapAppError(fmt.Errorf("任务不存在"), "TRANSFER_NOT_FOUND", "未找到该传输任务")
 	}
-	if entry.task.State == TransferStateCompleted || entry.task.State == TransferStateFailed || entry.task.State == TransferStateCanceled || entry.task.State == TransferStateSkipped {
+	if entry.task.State != TransferStatePending && entry.task.State != TransferStateRunning {
 		st.mu.Unlock()
-		return nil
+		return wrapAppError(fmt.Errorf("当前状态不可暂停: %s", entry.task.State), "TRANSFER_NOT_PAUSABLE", "只有传输中或等待中的任务可以暂停")
 	}
 	cancel := entry.cancel
-	entry.task.State = TransferStateCanceled
+	entry.task.State = TransferStatePaused
 	entry.task.ErrorText = ""
 	entry.task.BytesPerSecond = 0
 	entry.task.UpdatedAt = st.now()
+	syncDownloadPartProgress(&entry.task)
 	entry.cancel = nil
+	entry.runID++
 	st.persistLocked()
 	listeners := st.notifyLocked()
 	st.mu.Unlock()
@@ -537,7 +588,113 @@ func (s *Services) CancelTransfer(id string) error {
 	return nil
 }
 
-// RetryTransfer 重新执行失败或已取消的任务。
+// ResumeTransfer 继续已暂停的传输任务；下载从 .part 续传，上传重新发起 PUT。
+func (s *Services) ResumeTransfer(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	st := s.transferState()
+	st.mu.Lock()
+	entry := st.findLocked(id)
+	if entry == nil {
+		st.mu.Unlock()
+		return wrapAppError(fmt.Errorf("任务不存在"), "TRANSFER_NOT_FOUND", "未找到该传输任务")
+	}
+	if entry.task.State != TransferStatePaused {
+		st.mu.Unlock()
+		return wrapAppError(fmt.Errorf("当前状态不可继续: %s", entry.task.State), "TRANSFER_NOT_PAUSED", "只有已暂停的任务可以继续")
+	}
+	entry.task.State = TransferStatePending
+	entry.task.ErrorText = ""
+	entry.task.BytesPerSecond = 0
+	entry.task.UpdatedAt = st.now()
+	if entry.task.Kind == TransferKindUpload {
+		entry.task.DoneBytes = 0
+	} else {
+		syncDownloadPartProgress(&entry.task)
+	}
+	st.persistLocked()
+	listeners := st.notifyLocked()
+	st.mu.Unlock()
+	st.emit(listeners)
+	go s.runTransferTask(id)
+	return nil
+}
+
+// CancelTransfer 取消任务并立即从可见队列移除，同时清理临时下载文件。
+func (s *Services) CancelTransfer(id string) error {
+	st := s.transferState()
+	st.mu.Lock()
+	entry := st.findLocked(id)
+	if entry == nil {
+		st.mu.Unlock()
+		return wrapAppError(fmt.Errorf("任务不存在"), "TRANSFER_NOT_FOUND", "未找到该传输任务")
+	}
+	if entry.task.State == TransferStateCanceled {
+		st.mu.Unlock()
+		return nil
+	}
+	if entry.task.State == TransferStateCompleted || entry.task.State == TransferStateFailed || entry.task.State == TransferStateSkipped {
+		st.mu.Unlock()
+		return nil
+	}
+	cancel := entry.cancel
+	active := transferWorkerActiveLocked(entry)
+	entry.task.State = TransferStateCanceled
+	entry.task.ErrorText = ""
+	entry.task.BytesPerSecond = 0
+	entry.task.UpdatedAt = st.now()
+	entry.cancel = nil
+	if !active {
+		st.removeEntryLocked(id)
+	}
+	st.persistLocked()
+	listeners := st.notifyLocked()
+	st.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if !active && entry.task.Kind == TransferKindDownload && strings.TrimSpace(entry.task.LocalPath) != "" {
+		_ = os.Remove(entry.task.LocalPath + ".part")
+	}
+	st.emit(listeners)
+	return nil
+}
+
+// ClearFinishedTransfers 清除已完成、失败和已跳过的本机记录，保留进行中、排队和已暂停任务，不删除已下载文件。
+func (s *Services) ClearFinishedTransfers() int {
+	st := s.transferState()
+	st.mu.Lock()
+	kept := make([]*transferTaskEntry, 0, len(st.entries))
+	var partFiles []string
+	removed := 0
+	for _, entry := range st.entries {
+		switch entry.task.State {
+		case TransferStateCompleted, TransferStateFailed, TransferStateSkipped:
+			removed++
+			if entry.task.State == TransferStateFailed && entry.task.Kind == TransferKindDownload && entry.task.LocalPath != "" {
+				partFiles = append(partFiles, entry.task.LocalPath+".part")
+			}
+		default:
+			kept = append(kept, entry)
+		}
+	}
+	if removed == 0 {
+		st.mu.Unlock()
+		return 0
+	}
+	st.entries = kept
+	st.persistLocked()
+	listeners := st.notifyLocked()
+	st.mu.Unlock()
+	for _, part := range partFiles {
+		_ = os.Remove(part)
+	}
+	st.emit(listeners)
+	return removed
+}
+
+// RetryTransfer 重新执行失败的传输任务；下载沿用已保留的 .part 断点。
 func (s *Services) RetryTransfer(ctx context.Context, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -549,19 +706,19 @@ func (s *Services) RetryTransfer(ctx context.Context, id string) error {
 		st.mu.Unlock()
 		return wrapAppError(fmt.Errorf("任务不存在"), "TRANSFER_NOT_FOUND", "未找到该传输任务")
 	}
-	if entry.task.State == TransferStateRunning || entry.task.State == TransferStatePending {
+	if entry.task.State != TransferStateFailed {
 		st.mu.Unlock()
-		return wrapAppError(fmt.Errorf("任务仍在进行"), "TRANSFER_BUSY", "任务正在进行中")
-	}
-	if entry.task.State == TransferStateCompleted {
-		st.mu.Unlock()
-		return wrapAppError(fmt.Errorf("任务已完成"), "TRANSFER_DONE", "任务已经完成")
+		return wrapAppError(fmt.Errorf("当前状态不可重试: %s", entry.task.State), "TRANSFER_NOT_RETRYABLE", "只有失败的传输任务可以重试")
 	}
 	entry.task.State = TransferStatePending
 	entry.task.ErrorText = ""
-	entry.task.DoneBytes = 0
 	entry.task.BytesPerSecond = 0
 	entry.task.UpdatedAt = st.now()
+	if entry.task.Kind == TransferKindUpload {
+		entry.task.DoneBytes = 0
+	} else {
+		syncDownloadPartProgress(&entry.task)
+	}
 	st.persistLocked()
 	listeners := st.notifyLocked()
 	st.mu.Unlock()

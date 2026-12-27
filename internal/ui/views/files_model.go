@@ -139,7 +139,8 @@ type filesModel struct {
 	dirPickMeta    *ui.Signal[fileListMeta]
 	dirPickTick    *ui.Signal[int]
 
-	nextMoreSeq int64
+	downloadPicking *ui.Signal[bool]
+	nextMoreSeq     int64
 }
 
 func newFilesModel() *filesModel {
@@ -192,6 +193,7 @@ func newFilesModel() *filesModel {
 		dirPickEntries:     ui.NewSignalFunc[[]app.FileEntry](nil, slices.Equal[[]app.FileEntry]),
 		dirPickMeta:        ui.NewSignal(fileListMeta{}),
 		dirPickTick:        ui.NewSignal(0),
+		downloadPicking:    ui.NewSignal(false),
 	}
 	return m
 }
@@ -369,15 +371,25 @@ func (m *filesModel) toggleShowDot() {
 	m.requestReload()
 }
 
+func (m *filesModel) setViewGrid(grid bool) {
+	m.viewGridSig.Set(grid)
+}
+
 func (m *filesModel) toggleViewGrid() {
 	m.viewGridSig.Set(!m.viewGridSig.Peek())
 }
 
 func (m *filesModel) setSelectMode(on bool) {
 	m.selectMode.Set(on)
-	if !on {
+	if on {
+		m.clearDetail()
+	} else {
 		m.selected.Clear()
 	}
+}
+
+func (m *filesModel) detailPanelVisible() bool {
+	return !m.trashModeSig.Get() && !m.selectMode.Get() && m.detailSig.Get().Entry.Path != ""
 }
 
 func (m *filesModel) toggleSelectMode() {

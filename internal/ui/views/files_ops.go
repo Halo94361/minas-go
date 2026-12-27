@@ -68,40 +68,6 @@ func (sh *Shell) fileOpenExternal(entry app.FileEntry) {
 	}()
 }
 
-func (sh *Shell) fileRequestDownload(m *filesModel, entries []app.FileEntry) {
-	transfer := sh.transferService
-	if transfer == nil {
-		components.Toast("传输服务未初始化")
-		return
-	}
-	specs := make([]app.FileDownloadSpec, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir || strings.TrimSpace(entry.Path) == "" {
-			continue
-		}
-		specs = append(specs, app.FileDownloadSpec{Path: entry.Path, Name: entry.Name, SizeBytes: entry.SizeBytes})
-	}
-	if len(specs) == 0 {
-		components.Toast("请选择要下载的文件")
-		return
-	}
-	c := ui.Current()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		tasks, err := transfer.SubmitDownload(ctx, specs, "")
-		c.Post(func() {
-			if err != nil {
-				components.Toast("加入下载队列失败：" + err.Error())
-				return
-			}
-			components.ToastAction(fmt.Sprintf("已开始下载 %d 个文件", len(tasks)), "查看任务", func() {
-				sh.page.Set("tasks")
-			})
-		})
-	}()
-}
-
 func (sh *Shell) filePickUpload(m *filesModel, svc app.FileService) {
 	if sh.transferService == nil {
 		components.Toast("传输服务未初始化")
@@ -443,6 +409,7 @@ func (sh *Shell) fileContextMenu(m *filesModel, menu *ui.Menu, entry app.FileEnt
 	if len(targets) == 1 {
 		if entry.IsDir {
 			menu.Item("打开文件夹").OnClick(func() { m.openPath(entry.Path) })
+			menu.Item("详情").OnClick(func() { m.setDetail(entry) })
 		} else {
 			menu.Item("查看预览").OnClick(func() { m.setDetail(entry) })
 		}

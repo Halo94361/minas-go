@@ -136,8 +136,11 @@ func StaticPill(label string, accent bool, onClick func()) ui.Element {
 func FilterPillDynamic(label func() string, active func() bool, onClick func()) ui.Element {
 	isActive := func() bool { return active != nil && active() }
 	return ui.ButtonBase().Style(
+		s.Height(theme.ControlHeight),
 		s.Padding(theme.Space2, theme.Space3),
 		s.Radius(theme.RadiusPill),
+		s.Align(s.Center),
+		s.Justify(s.Center),
 		s.BorderWidth(theme.BorderWidthThin),
 		PressMotionStyle(),
 		s.Dynamic(func() s.Attr {

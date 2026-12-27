@@ -33,6 +33,7 @@ type Shell struct {
 	accessService     app.AccessService
 	fileService       app.FileService
 	transferService   app.TransferService
+	downloadDirPicker func(title, initialDir string) (string, bool, error)
 	appearanceService app.AppearanceService
 	appearance        *ui.Signal[app.AppearanceSettings]
 	page              *ui.Signal[string]
@@ -248,16 +249,50 @@ func (sh *Shell) Home() {
 					})
 				})
 			})
-			statusBar(sh.page, sh.cardGlassOptions())
+			sh.statusBar()
 		})
 		sh.viewerLayer()
 	})
 }
 
-func statusBar(page *ui.Signal[string], options []components.CardOption) {
+func (sh *Shell) statusBar() {
+	c := ui.Current()
+	options := sh.cardGlassOptions()
 	components.GlassBar(func() {
 		ui.Text("局域网模式").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-		ui.Text(func() string { return "当前页面: " + pageLabel(page.Get()) }).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+		ui.Text(func() string { return "当前页面: " + pageLabel(sh.page.Get()) }).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+		if sh.transferService != nil {
+			tasks := ui.NewSignalFunc[[]app.FileTransferTask](sh.transferService.TransferTasks(), func(a, b []app.FileTransferTask) bool {
+				if len(a) != len(b) {
+					return false
+				}
+				for i := range a {
+					if a[i].ID != b[i].ID || a[i].State != b[i].State {
+						return false
+					}
+				}
+				return true
+			})
+			unsubscribe := sh.transferService.SubscribeTransfers(func(next []app.FileTransferTask) {
+				snapshot := append([]app.FileTransferTask(nil), next...)
+				c.Post(func() { tasks.Set(snapshot) })
+			})
+			ui.OnCleanup(unsubscribe)
+			ui.Box().Style(style.Grow(1))
+			label := func() string { return fmt.Sprintf("传输中 %d", activeLocalTransferCount(tasks.Get())) }
+			ui.Show(func() bool { return activeLocalTransferCount(tasks.Get()) > 0 }, func() {
+				ui.ButtonBase().Label(label).Style(
+					style.Padding(theme.Space1, theme.Space2),
+					style.Radius(theme.RadiusPill),
+					style.BorderWidth(theme.BorderWidthThin),
+					style.BorderColor(theme.AccentPillBorder),
+					style.Background(theme.AccentPillBg),
+					style.Hover(style.Background(theme.AccentPillHoverBg)),
+				).OnClick(func() { sh.page.Set("tasks") }).Children(func() {
+					ui.Text(label).Style(style.FontSize(theme.FontCaption), theme.EmphasisWeight(style.Bold), style.TextColor(theme.AccentPillText))
+				})
+			})
+		}
 	}, options...)
 }
 

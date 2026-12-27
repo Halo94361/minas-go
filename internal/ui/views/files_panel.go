@@ -15,34 +15,35 @@ import (
 func (sh *Shell) filesDetailPanel(m *filesModel) {
 	components.Panel(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2)).Children(func() {
-			ui.Text("文件详情").Style(style.FontSize(theme.FontBody), theme.EmphasisWeight(style.Bold), style.Grow(1))
-			ui.Show(func() bool { return m.detailSig.Get().Entry.Path != "" }, func() {
-				ui.Text(func() string { return fileCategoryBadgeLabel(m.detailSig.Get().Entry.Category) }).
-					Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-			})
+			ui.Text(func() string {
+				if m.detailSig.Get().Entry.IsDir {
+					return "文件夹详情"
+				}
+				return "文件详情"
+			}).Style(style.FontSize(theme.FontBody), theme.EmphasisWeight(style.Bold), style.Grow(1))
+			ui.Text(func() string { return fileCategoryBadgeLabel(m.detailSig.Get().Entry.Category) }).
+				Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+			components.SecondaryButton("关闭", m.clearDetail)
 		})
-		ui.Show(func() bool { return m.detailSig.Get().Entry.Path == "" }, func() {
-			ui.Text("选择左侧文件查看详情与预览").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-		}, func() {
-			ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-				ui.Column().Style(style.Width(style.Fill), style.Gap(theme.Space3)).Children(func() {
-					ui.Text(func() string { return m.detailSig.Get().Entry.Name }).
-						Style(style.FontSize(theme.FontSubtitle), theme.EmphasisWeight(style.Bold), style.SingleLine(true), style.TextColor(style.Palette.Text)).
-						Tooltip(func() string { return m.detailSig.Get().Entry.Name })
-					filesPreviewBox(m)
-					ui.Show(func() bool { return m.detailSig.Get().Loading }, func() {
-						ui.Text("正在读取详细信息…").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-					})
-					ui.Show(func() bool {
-						d := m.detailSig.Get()
-						return !d.Loading && d.ErrText != ""
-					}, func() {
-						ui.Text(func() string { return "读取详情失败: " + m.detailSig.Get().ErrText }).
-							Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.Danger))
-					})
-					filesDetailFields(m)
-					filesDetailActions(sh, m)
+		ui.Box().Style(style.Width(style.Fill), style.Height(theme.BorderWidthThin), style.Background(style.Palette.Border), style.NoShrink(true))
+		ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(theme.Space3)).Children(func() {
+				ui.Text(func() string { return m.detailSig.Get().Entry.Name }).
+					Style(style.FontSize(theme.FontSubtitle), theme.EmphasisWeight(style.Bold), style.TextColor(style.Palette.Text)).
+					Tooltip(func() string { return m.detailSig.Get().Entry.Name })
+				filesPreviewBox(m)
+				ui.Show(func() bool { return m.detailSig.Get().Loading }, func() {
+					ui.Text("正在读取详细信息…").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
 				})
+				ui.Show(func() bool {
+					d := m.detailSig.Get()
+					return !d.Loading && d.ErrText != ""
+				}, func() {
+					ui.Text(func() string { return "读取详情失败: " + m.detailSig.Get().ErrText }).
+						Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.Danger))
+				})
+				filesDetailFields(m)
+				filesDetailActions(sh, m)
 			})
 		})
 	}, sh.cardGlassOptions()...).Style(style.Height(style.Fill), style.MinHeight(0))
@@ -126,60 +127,55 @@ func filesPreviewBox(m *filesModel) {
 
 func filesDetailFields(m *filesModel) {
 	field := func(label string, value func() string) {
-		ui.Column().Style(style.Width(style.Fill), style.Gap(theme.Space1)).Children(func() {
-			ui.Text(label).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-			ui.Text(value).Style(style.FontSize(theme.FontLabel), style.TextColor(style.Palette.Text))
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Start), style.Gap(theme.Space3)).Children(func() {
+			ui.Text(label).Style(style.Width(theme.FileDetailLabelWidth), style.NoShrink(true), style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+			ui.Text(value).Style(style.Grow(1), style.MinWidth(0), style.FontSize(theme.FontLabel), style.TextColor(style.Palette.Text))
 		})
 	}
-	field("路径", func() string {
-		d := m.detailSig.Get()
-		if d.Detail.Path != "" {
-			return d.Detail.Path
-		}
-		return d.Entry.Path
-	})
-	field("大小", func() string {
-		d := m.detailSig.Get()
-		if d.Detail.SizeBytes > 0 {
-			return components.FormatBytes(d.Detail.SizeBytes)
-		}
-		if d.Entry.IsDir {
-			return fmt.Sprintf("%d 项", d.Entry.Children)
-		}
-		return components.FormatBytes(d.Entry.SizeBytes)
-	})
-	field("修改时间", func() string {
-		d := m.detailSig.Get()
-		if d.Detail.ModifiedMillis > 0 {
-			return fileTimeLabel(d.Detail.ModifiedMillis, d.Detail.ModifiedAt)
-		}
-		return fileTimeLabel(d.Entry.ModifiedMillis, d.Entry.ModifiedAt)
-	})
-	ui.Show(func() bool { return m.detailSig.Get().Detail.IsDir }, func() {
-		ui.Row().Style(style.Width(style.Fill), style.Gap(theme.Space4)).Children(func() {
-			ui.Column().Style(style.Grow(1), style.Gap(theme.Space1)).Children(func() {
-				ui.Text("子文件夹").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-				ui.Text(func() string { return fmt.Sprintf("%d", m.detailSig.Get().Detail.DirCount) }).Style(style.FontSize(theme.FontLabel))
-			})
-			ui.Column().Style(style.Grow(1), style.Gap(theme.Space1)).Children(func() {
-				ui.Text("文件").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-				ui.Text(func() string { return fmt.Sprintf("%d", m.detailSig.Get().Detail.FileCount) }).Style(style.FontSize(theme.FontLabel))
-			})
-		})
-	})
-	ui.Show(func() bool { return m.detailSig.Get().Detail.CreateMillis > 0 }, func() {
-		field("创建时间", func() string {
+	ui.Column().Style(style.Width(style.Fill), style.Gap(theme.Space2)).Children(func() {
+		field("大小", func() string {
 			d := m.detailSig.Get()
-			return fileTimeLabel(d.Detail.CreateMillis, d.Detail.CreateAt)
+			if d.Detail.SizeBytes > 0 {
+				return components.FormatBytes(d.Detail.SizeBytes)
+			}
+			if d.Entry.IsDir {
+				return fmt.Sprintf("%d 项", d.Entry.Children)
+			}
+			return components.FormatBytes(d.Entry.SizeBytes)
 		})
-	})
-	ui.Show(func() bool { return strings.TrimSpace(m.detailSig.Get().Detail.Owner) != "" }, func() {
-		field("所有者", func() string { return m.detailSig.Get().Detail.Owner })
+		field("修改时间", func() string {
+			d := m.detailSig.Get()
+			if d.Detail.ModifiedMillis > 0 {
+				return fileTimeLabel(d.Detail.ModifiedMillis, d.Detail.ModifiedAt)
+			}
+			return fileTimeLabel(d.Entry.ModifiedMillis, d.Entry.ModifiedAt)
+		})
+		ui.Show(func() bool { return m.detailSig.Get().Detail.IsDir }, func() {
+			field("子文件夹", func() string { return fmt.Sprintf("%d 个", m.detailSig.Get().Detail.DirCount) })
+			field("文件", func() string { return fmt.Sprintf("%d 个", m.detailSig.Get().Detail.FileCount) })
+		})
+		ui.Show(func() bool { return m.detailSig.Get().Detail.CreateMillis > 0 }, func() {
+			field("创建时间", func() string {
+				d := m.detailSig.Get()
+				return fileTimeLabel(d.Detail.CreateMillis, d.Detail.CreateAt)
+			})
+		})
+		ui.Show(func() bool { return strings.TrimSpace(m.detailSig.Get().Detail.Owner) != "" }, func() {
+			field("所有者", func() string { return m.detailSig.Get().Detail.Owner })
+		})
+		field("路径", func() string {
+			d := m.detailSig.Get()
+			if d.Detail.Path != "" {
+				return d.Detail.Path
+			}
+			return d.Entry.Path
+		})
 	})
 }
 
 func filesDetailActions(sh *Shell, m *filesModel) {
 	ui.Column().Style(style.Width(style.Fill), style.Gap(theme.Space2)).Children(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(theme.BorderWidthThin), style.Background(style.Palette.Border), style.NoShrink(true))
 		ui.Row().Style(style.Width(style.Fill), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
 			ui.Show(func() bool { return m.detailSig.Get().Entry.IsDir }, func() {
 				components.SoftButton("打开文件夹", func() {
@@ -187,42 +183,48 @@ func filesDetailActions(sh *Shell, m *filesModel) {
 						m.openPath(entry.Path)
 					}
 				})
-			}, func() {
-				ui.Show(func() bool {
-					cat := m.detailSig.Get().Entry.Category
-					return cat == "video" || cat == "audio"
-				}, func() {
-					components.SoftButton("外部播放", func() {
-						if entry := m.detailSig.Peek().Entry; entry.Path != "" {
-							sh.fileOpenExternal(entry)
-						}
-					})
+				components.SecondaryButton("下载", func() {
+					if entry := m.detailSig.Peek().Entry; entry.Path != "" {
+						sh.fileRequestDownload(m, []app.FileEntry{entry})
+					}
 				})
+			}, func() {
 				components.SoftButton("下载", func() {
 					if entry := m.detailSig.Peek().Entry; entry.Path != "" {
 						sh.fileRequestDownload(m, []app.FileEntry{entry})
 					}
 				})
+				ui.Show(func() bool {
+					cat := m.detailSig.Get().Entry.Category
+					return cat == "video" || cat == "audio"
+				}, func() {
+					components.SecondaryButton("外部播放", func() {
+						if entry := m.detailSig.Peek().Entry; entry.Path != "" {
+							sh.fileOpenExternal(entry)
+						}
+					})
+				})
 			})
-			components.SoftButton("重命名", func() {
+			components.SecondaryButton("重命名", func() {
 				if entry := m.detailSig.Peek().Entry; entry.Path != "" {
 					sh.filePromptRename(m, entry)
 				}
 			})
 		})
 		ui.Row().Style(style.Width(style.Fill), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
-			components.SoftButton("复制到…", func() {
+			components.SecondaryButton("复制到…", func() {
 				if entry := m.detailSig.Peek().Entry; entry.Path != "" {
 					sh.filePickDestination(m, "copy", []app.FileEntry{entry})
 				}
 			})
-			components.SoftButton("移动到…", func() {
+			components.SecondaryButton("移动到…", func() {
 				if entry := m.detailSig.Peek().Entry; entry.Path != "" {
 					sh.filePickDestination(m, "move", []app.FileEntry{entry})
 				}
 			})
 		})
-		ui.Row().Style(style.Width(style.Fill), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
+		ui.Box().Style(style.Width(style.Fill), style.Height(theme.BorderWidthThin), style.Background(style.Palette.Border), style.NoShrink(true))
+		ui.Row().Style(style.Width(style.Fill)).Children(func() {
 			components.DangerButton("移入回收站", func() {
 				if entry := m.detailSig.Peek().Entry; entry.Path != "" {
 					sh.fileRequestTrash(m, []app.FileEntry{entry})

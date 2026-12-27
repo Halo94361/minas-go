@@ -367,10 +367,11 @@ func (sh *Shell) files() {
 					sh.filesToolbar(m, svc)
 				})
 				components.GridCellDynamic(func() components.GridPlace {
-					if m.trashModeSig.Get() {
-						return components.GridPlace{ColStart: 1, ColSpan: theme.PageGridColumns, RowStart: 2, RowSpan: 1}
+					span := theme.PageGridColumns
+					if m.detailPanelVisible() {
+						span = theme.FileMainSpan
 					}
-					return components.GridPlace{ColStart: 1, ColSpan: theme.FileMainSpan, RowStart: 2, RowSpan: 1}
+					return components.GridPlace{ColStart: 1, ColSpan: span, RowStart: 2, RowSpan: 1}
 				}, func() {
 					components.Panel(func() {
 						ui.Show(func() bool { return m.trashModeSig.Get() || !m.viewGridSig.Get() }, func() {
@@ -385,7 +386,7 @@ func (sh *Shell) files() {
 						})
 					}, sh.cardGlassOptions()...).Style(style.Height(style.Fill), style.MinHeight(0))
 				})
-				ui.Show(func() bool { return !m.trashModeSig.Get() }, func() {
+				ui.Show(m.detailPanelVisible, func() {
 					components.GridCell(components.GridPlace{ColStart: theme.FileMainSpan + 1, ColSpan: theme.FileDetailSpan, RowStart: 2, RowSpan: 1}, func() {
 						sh.filesDetailPanel(m)
 					})
@@ -394,19 +395,6 @@ func (sh *Shell) files() {
 		})
 	})
 	sh.filesDialogs(m, svc)
-}
-
-func (sh *Shell) filesBreadcrumbs(m *filesModel) {
-	ui.Row().Style(style.Align(style.Center), style.Gap(theme.Space1), style.Wrap(true)).Children(func() {
-		ui.For(func() []fileBreadcrumb {
-			_ = m.pathSig.Get()
-			_ = m.rootsSig.Get()
-			return m.breadcrumbs()
-		}, func(item fileBreadcrumb) string { return item.Path }, func(item fileBreadcrumb) {
-			b := item
-			components.StaticPill(b.Label, false, func() { m.openPath(b.Path) })
-		})
-	})
 }
 
 func (sh *Shell) filesBrowseContent(m *filesModel) {
@@ -506,7 +494,7 @@ func (sh *Shell) filesTrashContent(m *filesModel) {
 func fileCategoryBadge(category string) (string, components.BadgeTone) {
 	switch category {
 	case "folder":
-		return "目录", components.BadgeNeutral
+		return "文件夹", components.BadgeNeutral
 	case "image":
 		return "图片", components.BadgeSuccess
 	case "video":
@@ -518,22 +506,48 @@ func fileCategoryBadge(category string) (string, components.BadgeTone) {
 	case "document":
 		return "文档", components.BadgeSuccess
 	case "archive":
-		return "压缩", components.BadgeWarning
+		return "压缩包", components.BadgeWarning
 	default:
 		return "文件", components.BadgeNeutral
 	}
 }
 
-func fileCategoryPill(category string) ui.Element {
-	label, tone := fileCategoryBadge(category)
-	_ = tone
-	return components.StaticPill(label, category == "folder", nil)
+func fileCategoryBadgeLabel(category string) string {
+	label, _ := fileCategoryBadge(category)
+	return label
 }
 
-func fileListTracks() style.TrackList {
+func fileCategoryIconName(category string) string {
+	switch category {
+	case "folder":
+		return "folder"
+	case "image":
+		return "image"
+	case "video":
+		return "film"
+	case "audio":
+		return "music"
+	case "text", "document":
+		return "file-text"
+	case "archive":
+		return "file-archive"
+	default:
+		return "file"
+	}
+}
+
+func fileListTracks(trash bool) style.TrackList {
+	if trash {
+		return style.Tracks(
+			style.Fixed(theme.FileColLead),
+			style.Fr(1),
+			style.Fixed(theme.FileColSize),
+			style.Fixed(theme.FileColTime),
+			style.Fr(1),
+		)
+	}
 	return style.Tracks(
-		style.Fixed(theme.FileColCheck),
-		style.Fixed(theme.FileColType),
+		style.Fixed(theme.FileColLead),
 		style.Fr(1),
 		style.Fixed(theme.FileColSize),
 		style.Fixed(theme.FileColTime),
@@ -549,35 +563,70 @@ func fileListCell(content func()) ui.Element {
 }
 
 func filesListHeaderRow(m *filesModel) {
-	cell := func(label func() string) ui.Element {
+	headerLabel := func(label, orderBy string) ui.Element {
 		return fileListCell(func() {
-			ui.Text(label).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+			if orderBy == "" {
+				ui.Text(label).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+				return
+			}
+			active := func() bool { return m.orderBySig.Get() == orderBy && !m.trashModeSig.Get() }
+			ui.ButtonBase().Label(label).Style(
+				style.Padding(theme.Space1, 0),
+				style.Gap(theme.Space1),
+				style.Align(style.Center),
+				style.Justify(style.Start),
+				style.Radius(theme.RadiusSmall),
+				style.Background(style.Transparent),
+				style.Hover(style.Background(style.Palette.SurfaceHover)),
+			).OnClick(func() { m.setOrderBy(orderBy) }).Children(func() {
+				ui.Text(label).Style(
+					style.FontSize(theme.FontCaption),
+					style.SingleLine(true),
+					style.TextColor(func() style.Color {
+						if active() {
+							return style.Palette.Accent
+						}
+						return style.Palette.TextMuted
+					}),
+				)
+				ui.Show(active, func() {
+					ui.Text(func() string {
+						if m.descSig.Get() {
+							return "↓"
+						}
+						return "↑"
+					}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.Accent))
+				})
+			})
 		})
 	}
-	ui.Row().Style(
-		style.Width(style.Fill),
-		style.Height(theme.FileHeaderHeight),
-		style.Padding(0, theme.Space3),
-		style.Columns(fileListTracks()),
-		style.Gap(theme.Space2),
-		style.Align(style.Center),
-	).Children(func() {
-		cell(func() string { return "" })
-		cell(func() string { return "类型" })
-		cell(func() string { return "名称" })
-		cell(func() string { return "大小" })
-		cell(func() string {
-			if m.trashModeSig.Get() {
-				return "删除时间"
+	headerRow := func(trash bool) {
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Height(theme.FileHeaderHeight),
+			style.Padding(0, theme.Space3),
+			style.Columns(fileListTracks(trash)),
+			style.Gap(theme.Space2),
+			style.Align(style.Center),
+		).Children(func() {
+			fileListCell(func() {})
+			headerLabel("名称", "name")
+			headerLabel("大小", "size")
+			if trash {
+				headerLabel("删除时间", "")
+				headerLabel("原目录", "")
+			} else {
+				headerLabel("修改时间", "modified_time")
+				headerLabel("标记", "")
 			}
-			return "修改时间"
 		})
-		cell(func() string {
-			if m.trashModeSig.Get() {
-				return "原目录"
-			}
-			return "标记"
-		})
+	}
+	ui.Column().Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
+		ui.Show(m.trashModeSig.Get, func() { headerRow(true) }, func() { headerRow(false) })
+		ui.Box().Style(
+			style.Width(style.Fill), style.Height(theme.BorderWidthThin), style.NoShrink(true),
+			style.Background(style.Palette.Border),
+		)
 	})
 }
 
@@ -615,10 +664,19 @@ func fileTimeLabel(ms int64, t time.Time) string {
 	return t.Format("2006-01-02 15:04")
 }
 
+func fileDateLabel(ms int64, t time.Time) string {
+	if ms <= 0 {
+		return "--"
+	}
+	if t.IsZero() {
+		t = time.UnixMilli(ms).Local()
+	}
+	return t.Format("2006-01-02")
+}
+
 func (sh *Shell) fileHandleEntryClick(m *filesModel, entry app.FileEntry) {
 	if m.selectMode.Peek() {
 		m.selected.Toggle(m.entryKey(entry))
-		m.setDetail(entry)
 		return
 	}
 	if entry.IsDir {

@@ -3,7 +3,12 @@ package views
 import (
 	"context"
 	"fmt"
-	"time"
+	"math"
+	"path/filepath"
+	"slices"
+	"sort"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -24,6 +29,8 @@ func taskStateLabel(state string) string {
 		return "等待中"
 	case app.TransferStateRunning:
 		return "进行中"
+	case app.TransferStatePaused:
+		return "已暂停"
 	case app.TransferStateCompleted:
 		return "已完成"
 	case app.TransferStateFailed:
@@ -34,6 +41,34 @@ func taskStateLabel(state string) string {
 		return "已跳过"
 	default:
 		return state
+	}
+}
+
+func taskStateTone(state string) components.BadgeTone {
+	switch state {
+	case app.TransferStateRunning:
+		return components.BadgeAccent
+	case app.TransferStatePaused:
+		return components.BadgeWarning
+	case app.TransferStateCompleted:
+		return components.BadgeSuccess
+	case app.TransferStateFailed:
+		return components.BadgeDanger
+	default:
+		return components.BadgeNeutral
+	}
+}
+
+func taskProgressColor(state string) style.Color {
+	switch state {
+	case app.TransferStatePaused:
+		return style.Palette.Warning
+	case app.TransferStateCompleted:
+		return style.Palette.Success
+	case app.TransferStateFailed:
+		return style.Palette.Danger
+	default:
+		return style.Palette.Accent
 	}
 }
 
@@ -73,6 +108,350 @@ func deviceActionLabel(action string) string {
 	}
 }
 
+func deviceActionIcon(action string) string {
+	switch action {
+	case "upload":
+		return "upload"
+	case "download":
+		return "download"
+	case "copy":
+		return "copy"
+	case "move":
+		return "folder"
+	case "remove", "remove_trash":
+		return "trash-2"
+	case "compress", "decompress":
+		return "file-archive"
+	case "restore_trash", "restore_trash_to":
+		return "rotate-cw"
+	default:
+		return "folder"
+	}
+}
+
+func deviceStatusNormalized(status string) string {
+	return strings.ToLower(strings.TrimSpace(status))
+}
+
+func deviceTaskSucceeded(task app.DeviceTask) bool {
+	switch deviceStatusNormalized(task.Status) {
+	case "success", "succeeded", "completed", "done":
+		return true
+	default:
+		return false
+	}
+}
+
+func deviceTaskFailedStatus(status string) bool {
+	switch deviceStatusNormalized(status) {
+	case "fail", "failed", "error":
+		return true
+	default:
+		return false
+	}
+}
+
+func isActiveDeviceTask(task app.DeviceTask) bool {
+	switch deviceStatusNormalized(task.Status) {
+	case "success", "succeeded", "completed", "done",
+		"fail", "failed", "error", "stop", "stopped", "cancel", "canceled", "cancelled":
+		return false
+	}
+	if strings.TrimSpace(task.Status) != "" {
+		return true
+	}
+	return task.Active && task.Progress < 100
+}
+
+func deviceTaskStateLabel(task app.DeviceTask) string {
+	switch deviceStatusNormalized(task.Status) {
+	case "success", "succeeded", "completed", "done":
+		return "成功"
+	case "fail", "failed", "error":
+		return "失败"
+	case "running", "processing":
+		return "进行中"
+	case "stop", "stopped":
+		return "已停止"
+	case "pause", "paused":
+		return "已暂停"
+	case "pending", "waiting", "queued":
+		return "等待中"
+	case "cancel", "canceled", "cancelled":
+		return "已取消"
+	}
+	raw := strings.TrimSpace(task.Status)
+	if raw == "" {
+		if isActiveDeviceTask(task) {
+			return "进行中"
+		}
+		return "未知"
+	}
+	for _, r := range raw {
+		if r >= utf8.RuneSelf {
+			return raw
+		}
+	}
+	if isActiveDeviceTask(task) {
+		return "进行中"
+	}
+	return "未知"
+}
+
+func deviceTaskStateTone(task app.DeviceTask) components.BadgeTone {
+	switch deviceStatusNormalized(task.Status) {
+	case "success", "succeeded", "completed", "done":
+		return components.BadgeSuccess
+	case "fail", "failed", "error":
+		return components.BadgeDanger
+	case "running", "processing", "pause", "paused", "pending", "waiting", "queued":
+		return components.BadgeAccent
+	case "stop", "stopped", "cancel", "canceled", "cancelled":
+		return components.BadgeWarning
+	default:
+		return components.BadgeNeutral
+	}
+}
+
+func deviceTaskErrorText(task app.DeviceTask) string {
+	if deviceTaskSucceeded(task) {
+		return ""
+	}
+	msg := strings.TrimSpace(task.ErrMsg)
+	switch strings.ToLower(msg) {
+	case "success", "ok", "成功":
+		return ""
+	}
+	if task.ErrCode == 0 && !deviceTaskFailedStatus(task.Status) {
+		return ""
+	}
+	if msg == "" {
+		if task.ErrCode != 0 {
+			return fmt.Sprintf("错误码 %d", task.ErrCode)
+		}
+		return "任务执行失败"
+	}
+	return msg
+}
+
+func localTaskSortRank(state string) int {
+	switch state {
+	case app.TransferStateRunning:
+		return 0
+	case app.TransferStatePending:
+		return 1
+	case app.TransferStatePaused:
+		return 2
+	case app.TransferStateFailed:
+		return 3
+	case app.TransferStateCompleted:
+		return 4
+	default:
+		return 5
+	}
+}
+
+func filterLocalTransferTasks(tasks []app.FileTransferTask, filter string) []app.FileTransferTask {
+	out := make([]app.FileTransferTask, 0, len(tasks))
+	for _, task := range tasks {
+		if task.State == app.TransferStateCanceled {
+			continue
+		}
+		switch filter {
+		case "传输中":
+			if task.State != app.TransferStateRunning && task.State != app.TransferStatePending {
+				continue
+			}
+		case "已暂停":
+			if task.State != app.TransferStatePaused {
+				continue
+			}
+		case "已结束":
+			if task.State != app.TransferStateCompleted && task.State != app.TransferStateFailed && task.State != app.TransferStateSkipped {
+				continue
+			}
+		}
+		out = append(out, task)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ri, rj := localTaskSortRank(out[i].State), localTaskSortRank(out[j].State)
+		if ri != rj {
+			return ri < rj
+		}
+		if localTaskSortRank(out[i].State) <= 2 {
+			return out[i].CreatedAt.After(out[j].CreatedAt)
+		}
+		return out[i].UpdatedAt.After(out[j].UpdatedAt)
+	})
+	return out
+}
+
+func removeLocalTransferTask(tasks []app.FileTransferTask, id string) []app.FileTransferTask {
+	out := make([]app.FileTransferTask, 0, len(tasks))
+	for _, task := range tasks {
+		if task.ID != id {
+			out = append(out, task)
+		}
+	}
+	return out
+}
+
+func localTransferSummary(tasks []app.FileTransferTask) string {
+	visible := filterLocalTransferTasks(tasks, "全部")
+	running, paused, failed := 0, 0, 0
+	for _, task := range visible {
+		switch task.State {
+		case app.TransferStateRunning, app.TransferStatePending:
+			running++
+		case app.TransferStatePaused:
+			paused++
+		case app.TransferStateFailed:
+			failed++
+		}
+	}
+	var parts []string
+	if running > 0 {
+		parts = append(parts, fmt.Sprintf("传输中 %d", running))
+	}
+	if paused > 0 {
+		parts = append(parts, fmt.Sprintf("已暂停 %d", paused))
+	}
+	if failed > 0 {
+		parts = append(parts, fmt.Sprintf("失败 %d", failed))
+	}
+	if len(parts) > 0 {
+		return strings.Join(parts, " · ")
+	}
+	if len(visible) == 0 {
+		return "本机传输队列与设备侧任务中心"
+	}
+	return fmt.Sprintf("共 %d 条本机记录", len(visible))
+}
+
+func activeLocalTransferCount(tasks []app.FileTransferTask) int {
+	count := 0
+	for _, task := range tasks {
+		if task.State == app.TransferStateRunning || task.State == app.TransferStatePending {
+			count++
+		}
+	}
+	return count
+}
+
+func dedupeDeviceTasks(tasks []app.DeviceTask) []app.DeviceTask {
+	seen := make(map[string]bool, len(tasks))
+	out := make([]app.DeviceTask, 0, len(tasks))
+	for _, task := range tasks {
+		key := deviceTaskIdentity(task)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, task)
+	}
+	return out
+}
+
+func deviceTaskIdentity(task app.DeviceTask) string {
+	if strings.TrimSpace(task.TaskID) != "" {
+		return "id:" + task.TaskID
+	}
+	return fmt.Sprintf("row:%s|%s|%d", task.Action, task.Source, task.CreateAt.UnixNano())
+}
+
+func filterDeviceTasks(tasks []app.DeviceTask, filter string) []app.DeviceTask {
+	deduped := dedupeDeviceTasks(tasks)
+	out := make([]app.DeviceTask, 0, len(deduped))
+	for _, task := range deduped {
+		active := isActiveDeviceTask(task)
+		if filter == "进行中" && active {
+			out = append(out, task)
+		} else if filter != "进行中" && !active {
+			out = append(out, task)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		ti, tj := out[i].CreateAt, out[j].CreateAt
+		if out[i].DoneAt.After(ti) {
+			ti = out[i].DoneAt
+		}
+		if out[j].DoneAt.After(tj) {
+			tj = out[j].DoneAt
+		}
+		return ti.After(tj)
+	})
+	return out
+}
+
+func localTaskPercent(task app.FileTransferTask) int {
+	if task.TotalBytes <= 0 {
+		return 0
+	}
+	percent := int(math.Round(float64(task.DoneBytes) / float64(task.TotalBytes) * 100))
+	if percent < 0 {
+		return 0
+	}
+	if percent > 100 {
+		return 100
+	}
+	return percent
+}
+
+func localTaskProgressValue(task app.FileTransferTask) float64 {
+	if task.TotalBytes <= 0 {
+		if task.State == app.TransferStateRunning || task.State == app.TransferStatePending {
+			return -1
+		}
+		return 0
+	}
+	return float64(localTaskPercent(task)) / 100
+}
+
+func taskLocationText(task app.FileTransferTask) string {
+	if task.Kind == app.TransferKindUpload {
+		if strings.TrimSpace(task.DestDir) != "" {
+			return "上传到 " + task.DestDir
+		}
+		return "来源 " + task.LocalPath
+	}
+	if strings.TrimSpace(task.LocalPath) != "" {
+		return "保存到 " + filepath.Dir(task.LocalPath)
+	}
+	if strings.TrimSpace(task.DestDir) != "" {
+		return "保存到 " + task.DestDir
+	}
+	return task.LocalPath
+}
+
+func taskProgressMeta(task app.FileTransferTask) string {
+	if task.TotalBytes <= 0 {
+		if task.State == app.TransferStateRunning || task.State == app.TransferStatePending {
+			return "正在读取文件大小…"
+		}
+		return "大小未知"
+	}
+	text := fmt.Sprintf("%s / %s · %d%%",
+		components.FormatBytes(uint64(max(task.DoneBytes, 0))),
+		components.FormatBytes(uint64(task.TotalBytes)),
+		localTaskPercent(task),
+	)
+	if task.State == app.TransferStateRunning && task.BytesPerSecond > 0 {
+		text += " · " + components.FormatRate(task.BytesPerSecond)
+		if task.BytesPerSecond > 0 {
+			remaining := float64(task.TotalBytes-task.DoneBytes) / task.BytesPerSecond
+			secs := int64(math.Ceil(remaining))
+			if secs > 0 && secs < 60 {
+				text += " · 剩余不足 1 分钟"
+			} else if secs >= 60 && secs < 3600 {
+				text += fmt.Sprintf(" · 剩余约 %d 分钟", secs/60)
+			} else if secs >= 3600 {
+				text += fmt.Sprintf(" · 剩余约 %d 小时 %d 分", secs/3600, (secs%3600)/60)
+			}
+		}
+	}
+	return text
+}
+
 func (sh *Shell) tasks() {
 	transfer := sh.transferService
 	if transfer == nil {
@@ -80,51 +459,33 @@ func (sh *Shell) tasks() {
 		return
 	}
 	c := ui.Current()
-	equalTasks := func(a, b []app.FileTransferTask) bool {
+	localTasks := ui.NewSignalFunc[[]app.FileTransferTask](filterLocalTransferTasks(transfer.TransferTasks(), "全部"), func(a, b []app.FileTransferTask) bool {
 		if len(a) != len(b) {
 			return false
 		}
 		for i := range a {
 			if a[i].ID != b[i].ID || a[i].State != b[i].State || a[i].DoneBytes != b[i].DoneBytes ||
-				a[i].TotalBytes != b[i].TotalBytes || a[i].ErrorText != b[i].ErrorText ||
+				a[i].TotalBytes != b[i].TotalBytes || a[i].ErrorText != b[i].ErrorText || a[i].Note != b[i].Note || a[i].Name != b[i].Name ||
 				int(a[i].BytesPerSecond) != int(b[i].BytesPerSecond) {
 				return false
 			}
 		}
 		return true
-	}
-	localTasks := ui.NewSignalFunc[[]app.FileTransferTask](transfer.TransferTasks(), equalTasks)
+	})
 	deviceTasks := ui.NewSignalFunc[[]app.DeviceTask](nil, func(a, b []app.DeviceTask) bool {
-		if len(a) != len(b) {
-			return false
-		}
-		for i := range a {
-			if a[i].TaskID != b[i].TaskID || a[i].Status != b[i].Status || a[i].Progress != b[i].Progress || a[i].Active != b[i].Active {
-				return false
-			}
-		}
-		return true
+		return slices.EqualFunc(a, b, func(x, y app.DeviceTask) bool {
+			return x.TaskID == y.TaskID && x.Status == y.Status && x.Progress == y.Progress && x.HandledFiles == y.HandledFiles && x.Active == y.Active
+		})
 	})
 	deviceErr := ui.NewSignal("")
 	deviceLoading := ui.NewSignal(true)
 	deviceTick := ui.NewSignal(0)
 
-	var cancelTimer func()
-	var schedule func()
-	schedule = func() {
-		cancelTimer = c.After(500*time.Millisecond, func() {
-			cancelTimer = nil
-			localTasks.Set(transfer.TransferTasks())
-			schedule()
-		})
-	}
-	schedule()
-	ui.OnCleanup(func() {
-		if cancelTimer != nil {
-			cancelTimer()
-			cancelTimer = nil
-		}
+	unsubscribe := transfer.SubscribeTransfers(func(tasks []app.FileTransferTask) {
+		snapshot := append([]app.FileTransferTask(nil), tasks...)
+		c.Post(func() { localTasks.Set(snapshot) })
 	})
+	ui.OnCleanup(unsubscribe)
 
 	deviceAsync := ui.NewAsync(deviceTick.Get, func(ctx context.Context, _ int) (deviceTasksResult, error) {
 		tasks, err := transfer.DeviceTasks(ctx)
@@ -143,183 +504,320 @@ func (sh *Shell) tasks() {
 		deviceTasks.Set(res.Tasks)
 	}, nil)
 
-	ctxUI := ui.Current()
-	cancelTask := func(id string) {
+	refreshAll := func() {
+		localTasks.Set(transfer.TransferTasks())
+		deviceLoading.Set(true)
+		deviceTick.Update(func(n int) int { return n + 1 })
+	}
+	pauseTask := func(id string) {
 		go func() {
-			_ = transfer.CancelTransfer(id)
+			err := transfer.PauseTransfer(id)
 			tasks := transfer.TransferTasks()
-			ctxUI.Post(func() { localTasks.Set(tasks) })
+			c.Post(func() {
+				localTasks.Set(tasks)
+				if err != nil {
+					components.Toast("暂停失败：" + err.Error())
+				}
+			})
+		}()
+	}
+	resumeTask := func(id string) {
+		go func() {
+			err := transfer.ResumeTransfer(context.Background(), id)
+			tasks := transfer.TransferTasks()
+			c.Post(func() {
+				localTasks.Set(tasks)
+				if err != nil {
+					components.Toast("继续传输失败：" + err.Error())
+				}
+			})
+		}()
+	}
+	cancelTask := func(id string) {
+		localTasks.Update(func(current []app.FileTransferTask) []app.FileTransferTask {
+			return removeLocalTransferTask(current, id)
+		})
+		go func() {
+			err := transfer.CancelTransfer(id)
+			tasks := transfer.TransferTasks()
+			c.Post(func() {
+				localTasks.Set(tasks)
+				if err != nil {
+					components.Toast("取消任务失败：" + err.Error())
+				}
+			})
 		}()
 	}
 	retryTask := func(id string) {
 		go func() {
-			_ = transfer.RetryTransfer(context.Background(), id)
+			err := transfer.RetryTransfer(context.Background(), id)
 			tasks := transfer.TransferTasks()
-			ctxUI.Post(func() { localTasks.Set(tasks) })
+			c.Post(func() {
+				localTasks.Set(tasks)
+				if err != nil {
+					components.Toast("重试失败：" + err.Error())
+				}
+			})
 		}()
 	}
 
+	sectionSig := ui.NewSignal("本机传输")
+	localFilterSig := ui.NewSignal("全部")
+	deviceFilterSig := ui.NewSignal("进行中")
 	cardOptions := sh.cardGlassOptions()
-	components.PageScroll(func() {
-		components.GridCell(components.GridPlace{ColSpan: 12}, func() {
-			components.Panel(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space3), style.Wrap(true)).Children(func() {
-					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space1)).Children(func() {
-						ui.Text("任务").Style(style.FontSize(theme.FontHeading), theme.EmphasisWeight(style.Bold))
-						ui.Text("本地传输队列与设备侧任务中心").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-					})
-					components.SoftButton("刷新", func() {
-						localTasks.Set(transfer.TransferTasks())
-						deviceLoading.Set(true)
-						deviceTick.Update(func(n int) int { return n + 1 })
-					})
-				})
-			}, cardOptions...)
-		})
 
-		components.GridCell(components.GridPlace{ColSpan: 7}, func() {
-			components.Panel(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2)).Children(func() {
-					ui.Text("本地传输").Style(style.FontSize(theme.FontBody), theme.EmphasisWeight(style.Bold), style.Grow(1))
-					ui.Text(func() string { return fmt.Sprintf("%d 个任务", len(localTasks.Get())) }).
-						Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-				})
-				ui.Show(func() bool { return len(localTasks.Get()) == 0 }, func() {
-					ui.Text("暂无本地传输任务。在文件页或相册页选择下载，或在文件页上传文件后会在这里显示进度。").
-						Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-				}, func() {
-					ui.Column().Style(style.Width(style.Fill), style.Gap(theme.Space2)).Children(func() {
-						ui.For(func() []app.FileTransferTask {
-							return localTasks.Get()
-						}, func(task app.FileTransferTask) string {
-							return fmt.Sprintf("%s|%s|%d|%d|%d|%s", task.ID, task.State, task.DoneBytes, task.TotalBytes, int(task.BytesPerSecond), task.ErrorText)
-						}, func(task app.FileTransferTask) {
-							t := task
-							localTaskRow(t, cancelTask, retryTask)
+	ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0), style.MinHeight(0), style.Overflow(style.Clip)).Children(func() {
+		components.PageFill(func() {
+			components.GridCell(components.GridPlace{ColStart: 1, ColSpan: theme.PageGridColumns, RowStart: 1, RowSpan: 1}, func() {
+				components.Panel(func() {
+					ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space4), style.Wrap(true)).Children(func() {
+						ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space1)).Children(func() {
+							ui.Text("任务").Style(style.FontSize(theme.FontHeading), theme.EmphasisWeight(style.Bold), style.SingleLine(true))
+							ui.Text(func() string {
+								if sectionSig.Get() == "设备任务" {
+									return fmt.Sprintf("设备侧只读任务 · 进行中 %d · 历史 %d",
+										len(filterDeviceTasks(deviceTasks.Get(), "进行中")),
+										len(filterDeviceTasks(deviceTasks.Get(), "历史记录")))
+								}
+								return localTransferSummary(localTasks.Get())
+							}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 						})
+						components.Segments("任务来源", []string{"本机传输", "设备任务"}, sectionSig, nil)
+						components.SecondaryButton("刷新", refreshAll)
 					})
+				}, cardOptions...)
+			})
+			ui.Show(func() bool { return sectionSig.Get() == "本机传输" }, func() {
+				components.GridCell(components.GridPlace{ColStart: 1, ColSpan: theme.PageGridColumns, RowStart: 2, RowSpan: 1}, func() {
+					components.Panel(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
+							components.Segments("本机传输筛选", []string{"全部", "传输中", "已暂停", "已结束"}, localFilterSig, nil)
+							ui.Box().Style(style.Grow(1))
+							ui.Text(func() string {
+								return fmt.Sprintf("显示 %d 项", len(filterLocalTransferTasks(localTasks.Get(), localFilterSig.Get())))
+							}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+							components.SecondaryButton("清空记录", func() {
+								removed := transfer.ClearFinishedTransfers()
+								localTasks.Set(transfer.TransferTasks())
+								if removed > 0 {
+									components.Toast(fmt.Sprintf("已清空 %d 条下载记录", removed))
+								}
+							}).Disabled(func() bool {
+								return finishedLocalTransferCount(localTasks.Get()) == 0
+							}).Tooltip("清除已完成、失败和已跳过的本机记录，保留进行中与已暂停任务，不删除已下载文件")
+						})
+						ui.Box().Style(style.Width(style.Fill), style.Height(theme.BorderWidthThin), style.Background(style.Palette.Border), style.NoShrink(true))
+						ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.MinWidth(0)).Children(func() {
+							ui.Show(func() bool { return len(filterLocalTransferTasks(localTasks.Get(), localFilterSig.Get())) == 0 }, func() {
+								ui.Show(func() bool { return len(filterLocalTransferTasks(localTasks.Get(), "全部")) == 0 }, func() {
+									components.EmptyState("暂无本机传输任务", "在文件页或相册下载文件，或在文件页上传文件后，进度与暂停控制会显示在这里。取消的任务不会保留在列表中。")
+								}, func() {
+									taskEmptyWithAction("当前筛选下没有任务", "可以切换到全部任务查看其他状态的本机传输。", "查看全部任务", func() { localFilterSig.Set("全部") })
+								})
+							}, func() {
+								ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+									ui.Column().Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
+										ui.For(func() []string {
+											filtered := filterLocalTransferTasks(localTasks.Get(), localFilterSig.Get())
+											ids := make([]string, len(filtered))
+											for i, task := range filtered {
+												ids[i] = task.ID
+											}
+											return ids
+										}, func(id string) string { return id }, func(id string) {
+											taskID := id
+											localTaskRow(taskID, func() app.FileTransferTask {
+												for _, item := range localTasks.Get() {
+													if item.ID == taskID {
+														return item
+													}
+												}
+												return app.FileTransferTask{ID: taskID}
+											}, pauseTask, resumeTask, cancelTask, retryTask)
+										})
+									})
+								})
+							})
+						})
+					}, cardOptions...).Style(style.Height(style.Fill), style.MinHeight(0))
 				})
-			}, cardOptions...)
-		})
-
-		components.GridCell(components.GridPlace{ColSpan: 5}, func() {
-			components.Panel(func() {
-				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2)).Children(func() {
-					ui.Text("设备任务").Style(style.FontSize(theme.FontBody), theme.EmphasisWeight(style.Bold), style.Grow(1))
-					ui.Text(func() string { return fmt.Sprintf("%d 个任务（只读）", len(deviceTasks.Get())) }).
-						Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+			}, func() {
+				components.GridCell(components.GridPlace{ColStart: 1, ColSpan: theme.PageGridColumns, RowStart: 2, RowSpan: 1}, func() {
+					components.Panel(func() {
+						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space3), style.Wrap(true)).Children(func() {
+							components.Segments("设备任务筛选", []string{"进行中", "历史记录"}, deviceFilterSig, nil)
+							ui.Box().Style(style.Grow(1))
+							ui.Text(func() string {
+								return fmt.Sprintf("%d 个任务 · 设备只读", len(filterDeviceTasks(deviceTasks.Get(), deviceFilterSig.Get())))
+							}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+						})
+						ui.Box().Style(style.Width(style.Fill), style.Height(theme.BorderWidthThin), style.Background(style.Palette.Border), style.NoShrink(true))
+						ui.Show(func() bool { return deviceErr.Get() != "" }, func() {
+							ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2), style.Padding(theme.Space2, 0)).Children(func() {
+								ui.Text(func() string { return "读取设备任务失败：" + deviceErr.Get() }).
+									Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.Danger), style.Grow(1), style.MinWidth(0))
+							})
+						})
+						ui.Box().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.MinWidth(0)).Children(func() {
+							ui.Show(func() bool { return deviceLoading.Get() && len(deviceTasks.Get()) == 0 }, func() {
+								components.LoadingState("正在读取设备任务", "通过局域网读取设备任务中心")
+							}, func() {
+								ui.Show(func() bool { return len(filterDeviceTasks(deviceTasks.Get(), deviceFilterSig.Get())) == 0 }, func() {
+									ui.Show(func() bool { return deviceFilterSig.Get() == "进行中" }, func() {
+										taskEmptyWithAction("当前没有进行中的设备任务", "设备侧正在执行的复制、移动、删除或解压任务会显示在这里。", "查看历史记录", func() { deviceFilterSig.Set("历史记录") })
+									}, func() {
+										components.EmptyState("暂无设备任务历史", "设备完成文件任务后会在这里保留记录。")
+									})
+								}, func() {
+									ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+										ui.Column().Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
+											ui.For(func() []app.DeviceTask {
+												return filterDeviceTasks(deviceTasks.Get(), deviceFilterSig.Get())
+											}, deviceTaskIdentity, func(task app.DeviceTask) {
+												deviceTaskRow(task)
+											})
+										})
+									})
+								})
+							})
+						})
+					}, cardOptions...).Style(style.Height(style.Fill), style.MinHeight(0))
 				})
-				ui.Show(func() bool { return deviceErr.Get() != "" }, func() {
-					ui.Text(func() string { return "读取设备任务失败: " + deviceErr.Get() }).
-						Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.Danger))
-				})
-				ui.Show(func() bool { return deviceErr.Get() == "" && deviceLoading.Get() }, func() {
-					ui.Text("正在读取设备任务…").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-				})
-				ui.Show(func() bool { return deviceErr.Get() == "" && !deviceLoading.Get() && len(deviceTasks.Get()) == 0 }, func() {
-					ui.Text("设备侧暂无文件任务记录。").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-				})
-				ui.Column().Style(style.Width(style.Fill), style.Gap(theme.Space2)).Children(func() {
-					ui.For(func() []app.DeviceTask {
-						return deviceTasks.Get()
-					}, func(task app.DeviceTask) string { return task.TaskID + "|" + task.Status + "|" + task.Action }, func(task app.DeviceTask) {
-						deviceTaskRow(task)
-					})
-				})
-			}, cardOptions...)
+			})
 		})
 	})
 }
 
-func localTaskRow(task app.FileTransferTask, onCancel func(string), onRetry func(string)) {
-	progress := func() float64 {
-		if task.TotalBytes <= 0 {
-			if task.State == app.TransferStateRunning {
-				return -1
-			}
-			return 0
-		}
-		value := float64(task.DoneBytes) / float64(task.TotalBytes)
-		if value < 0 {
-			return 0
-		}
-		if value > 1 {
-			return 1
-		}
-		return value
-	}
-	ui.Column().Style(
-		style.Width(style.Fill),
-		style.Padding(theme.Space3),
-		style.Gap(theme.Space2),
-		style.Radius(theme.RadiusMedium),
-		style.Background(theme.ThumbPlaceholder),
-	).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
-			components.StaticPill(taskKindLabel(task.Kind), true, nil)
-			ui.Text(task.Name).Style(style.FontSize(theme.FontBody), theme.EmphasisWeight(style.Bold), style.Grow(1), style.MinWidth(0), style.SingleLine(true)).Tooltip(task.Name)
-			components.StaticPill(taskStateLabel(task.State), false, nil)
+func taskEmptyWithAction(title, hint, actionLabel string, onAction func()) ui.Element {
+	return ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Justify(style.Center), style.Gap(theme.Space3), style.Padding(theme.Space6)).Children(func() {
+		ui.Column().Style(style.Width(style.Fill), style.MaxWidth(theme.StateContentMaxWidth), style.Align(style.Center), style.Gap(theme.Space2)).Children(func() {
+			components.Title(title)
+			ui.Text(hint).Style(style.FontSize(theme.FontLabel), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center))
+			components.SoftButton(actionLabel, onAction)
 		})
-		ui.ProgressBar(progress).Style(style.Width(style.Fill))
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
-			ui.Text(func() string {
-				if task.TotalBytes > 0 {
-					return fmt.Sprintf("%s / %s", components.FormatBytes(uint64(task.DoneBytes)), components.FormatBytes(uint64(task.TotalBytes)))
+	})
+}
+
+func localTaskTracks() style.TrackList {
+	return style.Tracks(
+		style.Fixed(theme.TaskLeadWidth),
+		style.Fr(1),
+		style.Fr(1),
+		style.Fixed(theme.TaskStatusColW),
+		style.Fixed(theme.TaskActionsColW),
+	)
+}
+
+func localTaskRow(id string, task func() app.FileTransferTask, onPause, onResume, onCancel, onRetry func(string)) {
+	hover := ui.NewSignal(false)
+	directionIcon := ui.Untrack(func() string {
+		if task().Kind == app.TransferKindUpload {
+			return "arrow-up"
+		}
+		return "arrow-down"
+	})
+	ui.Column().Style(style.Width(style.Fill), style.Gap(0)).Children(func() {
+		ui.Row().Style(
+			style.Width(style.Fill),
+			style.Padding(theme.Space3, theme.Space2),
+			style.Columns(localTaskTracks()),
+			style.Gap(theme.Space2),
+			style.Align(style.Center),
+			style.Radius(theme.RadiusSmall),
+			style.Dynamic(func() style.Attr {
+				if hover.Get() {
+					return style.Of(style.Background(style.Palette.SurfaceHover))
 				}
-				return "等待读取大小"
-			}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-			ui.Show(func() bool { return task.State == app.TransferStateRunning && task.BytesPerSecond > 0 }, func() {
-				ui.Text(func() string { return components.FormatRate(task.BytesPerSecond) }).
-					Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+				return style.Of(style.Background(style.Transparent))
+			}),
+		).OnHover(func(in bool) { hover.Set(in) }).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center)).Children(func() {
+				ui.Box().Style(
+					style.Width(theme.TaskLeadWidth-theme.Space2),
+					style.Height(theme.TaskLeadWidth-theme.Space2),
+					style.Radius(theme.RadiusMedium),
+					style.Background(theme.ThumbPlaceholder),
+					style.Align(style.Center),
+					style.Justify(style.Center),
+				).Children(func() {
+					components.Icon(directionIcon, theme.TaskIconSize).Style(style.TextColor(style.Palette.Accent))
+				})
 			})
-			ui.Box().Style(style.Grow(1))
-			ui.Show(func() bool { return task.State == app.TransferStatePending || task.State == app.TransferStateRunning }, func() {
-				components.SoftButton("取消", func() { onCancel(task.ID) })
+			ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(theme.Space1)).Children(func() {
+				ui.Text(func() string { return task().Name }).Style(style.FontSize(theme.FontBody), theme.EmphasisWeight(style.Bold), style.SingleLine(true), style.MinWidth(0)).
+					Tooltip(func() string { return task().Name })
+				ui.Text(func() string { return taskSubtitleText(task()) }).Style(
+					style.FontSize(theme.FontCaption), style.SingleLine(true), style.MinWidth(0),
+					style.TextColor(func() style.Color {
+						t := task()
+						if t.State == app.TransferStateFailed && t.ErrorText != "" {
+							return style.Palette.Danger
+						}
+						return style.Palette.TextMuted
+					}),
+				).Tooltip(func() string { return taskSubtitleText(task()) })
+				ui.Show(func() bool { return task().Note != "" }, func() {
+					ui.Text(func() string { return task().Note }).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).
+						Tooltip(func() string { return task().Note })
+				})
 			})
-			ui.Show(func() bool { return task.State == app.TransferStateFailed || task.State == app.TransferStateCanceled }, func() {
-				components.SoftButton("重试", func() { onRetry(task.ID) })
+			ui.Column().Style(style.Width(style.Fill), style.MinWidth(0), style.Gap(theme.Space2)).Children(func() {
+				ui.ProgressBar(func() float64 { return localTaskProgressValue(task()) }).Style(
+					style.Width(style.Fill),
+					style.Height(theme.ProgressHeight),
+					style.TextColor(func() style.Color { return taskProgressColor(task().State) }),
+				)
+				ui.Text(func() string { return taskProgressMeta(task()) }).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).
+					Tooltip(func() string { return taskProgressMeta(task()) })
+			})
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Start)).Children(func() {
+				components.SoftBadgeDynamic(
+					func() string { return taskStateLabel(task().State) },
+					func() components.BadgeTone { return taskStateTone(task().State) },
+				)
+			})
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Start), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
+				ui.DynamicOn(func() string { return task().State }, func(state string) {
+					switch state {
+					case app.TransferStatePending, app.TransferStateRunning:
+						components.SoftButton("暂停", func() { onPause(id) })
+						components.SecondaryButton("取消", func() { onCancel(id) })
+					case app.TransferStatePaused:
+						components.SoftButton("继续", func() { onResume(id) })
+						components.SecondaryButton("取消", func() { onCancel(id) })
+					case app.TransferStateFailed:
+						components.SoftButton("重试", func() { onRetry(id) })
+					}
+				})
 			})
 		})
-		ui.Show(func() bool { return task.ErrorText != "" }, func() {
-			ui.Text(task.ErrorText).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.Danger))
-		})
+		ui.Box().Style(style.Width(style.Fill), style.Height(theme.BorderWidthThin), style.Background(style.Palette.Border), style.NoShrink(true))
 	})
 }
 
-func deviceTaskRow(task app.DeviceTask) {
-	ui.Column().Style(
-		style.Width(style.Fill),
-		style.Padding(theme.Space3),
-		style.Gap(theme.Space1),
-		style.Radius(theme.RadiusMedium),
-		style.Background(theme.ThumbPlaceholder),
-	).Children(func() {
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2)).Children(func() {
-			components.StaticPill(deviceActionLabel(task.Action), false, nil)
-			ui.Text(task.Status).Style(style.FontSize(theme.FontBody), style.Grow(1))
-			ui.Text(fmt.Sprintf("%d%%", task.Progress)).Style(style.FontSize(theme.FontLabel), style.TextColor(style.Palette.TextMuted))
-		})
-		if task.Source != "" {
-			firstLine := task.Source
-			if idx := indexByte(firstLine, '\n'); idx >= 0 {
-				firstLine = firstLine[:idx]
-			}
-			ui.Text(firstLine).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true)).Tooltip(task.Source)
-		}
-		if task.TotalFiles > 0 {
-			ui.Text(fmt.Sprintf("文件 %d / %d", task.HandledFiles, task.TotalFiles)).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-		}
-		if task.ErrMsg != "" {
-			ui.Text(task.ErrMsg).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.Danger))
-		}
-	})
-}
-
-func indexByte(s string, b byte) int {
-	for i := 0; i < len(s); i++ {
-		if s[i] == b {
-			return i
+func finishedLocalTransferCount(tasks []app.FileTransferTask) int {
+	count := 0
+	for _, task := range tasks {
+		switch task.State {
+		case app.TransferStateCompleted, app.TransferStateFailed, app.TransferStateSkipped:
+			count++
 		}
 	}
-	return -1
+	return count
+}
+
+func taskSubtitleText(task app.FileTransferTask) string {
+	if task.State == app.TransferStateFailed && strings.TrimSpace(task.ErrorText) != "" {
+		return task.ErrorText
+	}
+	if task.State == app.TransferStatePaused {
+		if task.Kind == app.TransferKindUpload {
+			return "已暂停 · 继续后将重新上传"
+		}
+		return "已暂停 · 继续后从断点续传"
+	}
+	if task.State == app.TransferStateSkipped && task.ErrorText != "" {
+		return task.ErrorText
+	}
+	return taskLocationText(task)
 }

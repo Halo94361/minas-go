@@ -18,23 +18,45 @@ var errUploadSkipped = errors.New("目标文件已存在，已跳过")
 
 func (s *Services) runTransferTask(id string) {
 	st := s.transferState()
-	st.mu.Lock()
-	entry := st.findLocked(id)
-	if entry == nil || entry.task.State != TransferStatePending || entry.cancel != nil {
+	var (
+		ctx       context.Context
+		cancel    context.CancelFunc
+		done      chan struct{}
+		task      FileTransferTask
+		runID     uint64
+		listeners []func([]FileTransferTask)
+	)
+	for {
+		st.mu.Lock()
+		entry := st.findLocked(id)
+		if entry == nil || entry.task.State != TransferStatePending || entry.cancel != nil {
+			st.mu.Unlock()
+			return
+		}
+		if transferWorkerActiveLocked(entry) {
+			prevDone := entry.workerDone
+			st.mu.Unlock()
+			<-prevDone
+			continue
+		}
+		ctx, cancel = context.WithCancel(context.Background())
+		done = make(chan struct{})
+		entry.workerDone = done
+		entry.cancel = cancel
+		entry.runID++
+		runID = entry.runID
+		entry.task.State = TransferStateRunning
+		entry.task.ErrorText = ""
+		entry.task.BytesPerSecond = 0
+		entry.task.UpdatedAt = st.now()
+		st.persistLocked()
+		task = entry.task
+		listeners = st.notifyLocked()
 		st.mu.Unlock()
-		return
+		st.emit(listeners)
+		break
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	entry.cancel = cancel
-	entry.task.State = TransferStateRunning
-	entry.task.ErrorText = ""
-	entry.task.BytesPerSecond = 0
-	entry.task.UpdatedAt = st.now()
-	st.persistLocked()
-	task := entry.task
-	listeners := st.notifyLocked()
-	st.mu.Unlock()
-	st.emit(listeners)
+	defer close(done)
 
 	sem := st.upSem
 	if task.Kind == TransferKindDownload {
@@ -66,26 +88,41 @@ func (s *Services) runTransferTask(id string) {
 
 	st.mu.Lock()
 	current := st.findLocked(id)
-	state := TransferStateFailed
-	if current != nil {
-		state = current.task.State
-		current.cancel = nil
+	if current == nil || current.workerDone != done {
+		st.mu.Unlock()
+		return
 	}
-	finished := state == TransferStateCanceled || ctxErr != nil
-	st.mu.Unlock()
-
+	if current.runID != runID && current.task.State != TransferStateCanceled {
+		st.mu.Unlock()
+		return
+	}
+	current.cancel = nil
 	switch {
-	case finished:
+	case current.task.State == TransferStateCanceled || ctxErr != nil:
 		if task.Kind == TransferKindDownload && strings.TrimSpace(task.LocalPath) != "" {
 			_ = os.Remove(task.LocalPath + ".part")
 		}
-		st.updateState(id, TransferStateCanceled, "", true)
+		st.removeEntryLocked(id)
 	case errors.Is(err, errUploadSkipped):
-		st.updateState(id, TransferStateSkipped, errUploadSkipped.Error(), true)
+		setTransferResultLocked(current, TransferStateSkipped, errUploadSkipped.Error(), st.now())
 	case err != nil:
-		st.updateState(id, TransferStateFailed, err.Error(), true)
+		setTransferResultLocked(current, TransferStateFailed, err.Error(), st.now())
 	default:
-		st.updateState(id, TransferStateCompleted, "", true)
+		setTransferResultLocked(current, TransferStateCompleted, "", st.now())
+	}
+	st.persistLocked()
+	listeners = st.notifyLocked()
+	st.mu.Unlock()
+	st.emit(listeners)
+}
+
+func setTransferResultLocked(entry *transferTaskEntry, state, errText string, now time.Time) {
+	entry.task.State = state
+	entry.task.ErrorText = errText
+	entry.task.BytesPerSecond = 0
+	entry.task.UpdatedAt = now
+	if state == TransferStateCompleted && entry.task.TotalBytes > 0 {
+		entry.task.DoneBytes = entry.task.TotalBytes
 	}
 }
 
@@ -97,7 +134,10 @@ func (s *Services) executeDownload(ctx context.Context, task FileTransferTask) e
 	st := s.transferState()
 	start := time.Now()
 	lastTime := start
-	lastBytes := int64(0)
+	lastBytes := task.DoneBytes
+	if info, statErr := os.Stat(localPath + ".part"); statErr == nil && !info.IsDir() {
+		lastBytes = info.Size()
+	}
 	return s.withWebDAV(ctx, func(client *nas.Client, creds nas.WebDAVCredentials) error {
 		return client.DownloadWebDAVFileProgress(ctx, creds, task.DevicePath, localPath, task.TotalBytes, func(done, total int64) {
 			now := time.Now()

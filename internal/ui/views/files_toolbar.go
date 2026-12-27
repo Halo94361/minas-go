@@ -11,150 +11,232 @@ import (
 	"minas-go/internal/ui/theme"
 )
 
-func filesTitleBlock(m *filesModel) ui.Element {
-	return ui.Column().Style(
-		style.Width(style.Fill),
-		style.Height(style.Fill),
-		style.Justify(style.Center),
-		style.Gap(theme.Space1),
-		style.Padding(theme.Space2, 0),
-	)
+func orderByFilterLabel(orderBy string) string {
+	switch orderBy {
+	case "modified_time":
+		return "时间"
+	case "size":
+		return "大小"
+	default:
+		return "名称"
+	}
 }
 
-func filesTitleContent(m *filesModel) {
-	ui.Row().Style(style.Align(style.Center), style.Gap(theme.Space2)).Children(func() {
+func orderByFromFilterLabel(label string) string {
+	switch label {
+	case "时间":
+		return "modified_time"
+	case "大小":
+		return "size"
+	default:
+		return "name"
+	}
+}
+
+func (sh *Shell) filesBreadcrumbs(m *filesModel) {
+	labels := func() []string {
+		_ = m.pathSig.Get()
+		_ = m.rootsSig.Get()
+		items := m.breadcrumbs()
+		out := make([]string, len(items))
+		for i, item := range items {
+			out[i] = item.Label
+		}
+		return out
+	}
+	components.Breadcrumbs(labels, func(index int) {
+		_ = m.rootsSig.Peek()
+		items := m.breadcrumbs()
+		if index >= 0 && index < len(items) {
+			m.openPath(items[index].Path)
+		}
+	}).Style(style.Grow(1), style.MinWidth(0), style.FontSize(theme.FontLabel))
+}
+
+func filesToolbarTitle(m *filesModel) ui.Element {
+	return ui.Column().Style(
+		style.Height(style.Fill),
+		style.Justify(style.Center),
+		style.Align(style.Start),
+		style.Gap(theme.Space1),
+		style.NoShrink(true),
+	).Children(func() {
 		ui.Text(func() string {
 			if m.trashModeSig.Get() {
 				return "回收站"
 			}
 			return "文件"
-		}).Style(style.FontSize(theme.FontHeading), theme.EmphasisWeight(style.Bold))
-		components.StatusBadge("局域网直连", true)
+		}).Style(style.FontSize(theme.FontHeading), theme.EmphasisWeight(style.Bold), style.SingleLine(true))
+		ui.Text(func() string {
+			if m.trashModeSig.Get() {
+				return fmt.Sprintf("共 %d 项", len(m.trashSig.Get()))
+			}
+			return m.entriesSummary()
+		}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 	})
-	ui.Text(func() string {
-		if m.trashModeSig.Get() {
-			return fmt.Sprintf("回收站共 %d 项", len(m.trashSig.Get()))
-		}
-		return m.entriesSummary()
-	}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+}
+
+func filesToolbarDivider() ui.Element {
+	return ui.Box().Style(
+		style.Width(style.Fill), style.Height(theme.BorderWidthThin), style.NoShrink(true),
+		style.Background(style.Palette.Border),
+	)
+}
+
+func filesBatchBar(content func()) ui.Element {
+	return ui.Box().Style(
+		style.Width(style.Fill),
+		style.Padding(theme.Space2, theme.Space3),
+		style.Radius(theme.RadiusMedium),
+		style.BorderWidth(theme.BorderWidthThin),
+		style.BorderColor(theme.AccentPillBorder),
+		style.Background(theme.AccentPillBg),
+	).Children(func() {
+		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2), style.Wrap(true)).Children(content)
+	})
 }
 
 func (sh *Shell) filesToolbar(m *filesModel, svc app.FileService) {
-	selectButton := func() {
-		ui.Show(m.selectMode.Get, func() {
-			components.SoftButton("退出多选", func() { m.setSelectMode(false) })
-		}, func() {
-			components.SoftButton("多选", func() { m.setSelectMode(true) }).Tooltip("长按条目也可进入多选")
-		})
-	}
-	batchOps := func() {
-		ui.Text(func() string { return fmt.Sprintf("已选 %d 项", m.selected.Len()) }).
-			Style(style.FontSize(theme.FontLabel), theme.EmphasisWeight(style.Bold), style.NoShrink(true))
-		components.SoftButton("全选当前页", func() { sh.fileSelectAllCurrent(m) })
-		components.SoftButton("清除选择", func() { m.selected.Clear() })
-		ui.Show(m.trashModeSig.Get, func() {
-			components.SoftButton("恢复", func() { sh.fileRequestRestore(m, false) })
-			components.SoftButton("恢复到…", func() { sh.fileRequestRestore(m, true) })
-			components.DangerButton("彻底删除", func() { sh.fileRequestTrashDelete(m) })
-		}, func() {
-			components.SoftButton("下载选中", func() { sh.fileRequestDownload(m, m.selectedEntries()) })
-			components.SoftButton("复制到…", func() { sh.filePickDestination(m, "copy", m.selectedEntries()) })
-			components.SoftButton("移动到…", func() { sh.filePickDestination(m, "move", m.selectedEntries()) })
-			components.DangerButton("移入回收站", func() { sh.fileRequestTrash(m, m.selectedEntries()) })
-		})
-	}
 	components.Panel(func() {
 		ui.Show(m.trashModeSig.Get, func() {
-			components.PageGrid(func() {
-				components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 3, RowStart: 1, RowSpan: 1}, func() {
-					filesTitleBlock(m).Children(func() { filesTitleContent(m) })
-				})
-				components.GridCell(components.GridPlace{ColStart: 4, ColSpan: 6, RowStart: 1, RowSpan: 1}, func() {
-					components.ToolGroup("回收站操作", func() {
-						components.SoftButton("返回文件", m.toggleTrashMode)
-						components.DangerButton("清空回收站", func() { sh.fileRequestEmptyTrash(m) })
-						components.SoftButton("刷新", m.refresh)
-					})
-				})
-				components.GridCell(components.GridPlace{ColStart: 10, ColSpan: 3, RowStart: 1, RowSpan: 1}, func() {
-					components.ToolGroup("选择", selectButton)
-				})
-				components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 12, RowStart: 2, RowSpan: 1}, func() {
-					components.ToolGroup("说明", func() {
-						ui.Text("回收站内条目按删除时间倒序排列；恢复前不会修改原文件内容。").
-							Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
-					})
-				})
-				ui.Show(m.selectMode.Get, func() {
-					components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 12, RowStart: 3, RowSpan: 1}, func() {
-						components.ToolGroup("批量操作", batchOps)
-					})
-				})
-			})
+			sh.filesTrashToolbar(m)
 		}, func() {
-			components.PageGrid(func() {
-				components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 3, RowStart: 1, RowSpan: 1}, func() {
-					filesTitleBlock(m).Children(func() { filesTitleContent(m) })
-				})
-				components.GridCell(components.GridPlace{ColStart: 4, ColSpan: 3, RowStart: 1, RowSpan: 1}, func() {
-					components.ToolGroup("文件操作", func() {
-						components.SoftButton("上传", func() { sh.filePickUpload(m, svc) })
-						components.SoftButton("新建文件夹", func() { sh.filePromptNewFolder(m) })
-					})
-				})
-				components.GridCell(components.GridPlace{ColStart: 7, ColSpan: 3, RowStart: 1, RowSpan: 1}, func() {
-					components.ToolGroup("位置管理", func() {
-						components.SoftButton("回收站", m.toggleTrashMode)
-						components.SoftButton("刷新", m.refresh)
-					})
-				})
-				components.GridCell(components.GridPlace{ColStart: 10, ColSpan: 3, RowStart: 1, RowSpan: 1}, func() {
-					components.ToolGroup("选择", selectButton)
-				})
-				components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 3, RowStart: 2, RowSpan: 1}, func() {
-					components.ToolGroup("导航", func() {
-						components.StaticPill("后退", false, m.goBack).Disabled(func() bool { return !m.canBackSig.Get() })
-						components.StaticPill("前进", false, m.goForward).Disabled(func() bool { return !m.canFwdSig.Get() })
-						components.StaticPill("上一级", false, m.goUp).Disabled(func() bool { return !m.canUpSig.Get() })
-					})
-				})
-				components.GridCell(components.GridPlace{ColStart: 4, ColSpan: 3, RowStart: 2, RowSpan: 1}, func() {
-					components.ToolGroup("位置", func() { sh.filesBreadcrumbs(m) })
-				})
-				components.GridCell(components.GridPlace{ColStart: 7, ColSpan: 3, RowStart: 2, RowSpan: 1}, func() {
-					components.ToolGroup("排序", func() {
-						components.FilterPill("名称", func() bool { return m.orderBySig.Get() == "name" }, func() { m.setOrderBy("name") })
-						components.FilterPill("时间", func() bool { return m.orderBySig.Get() == "modified_time" }, func() { m.setOrderBy("modified_time") })
-						components.FilterPill("大小", func() bool { return m.orderBySig.Get() == "size" }, func() { m.setOrderBy("size") })
-						components.FilterPillDynamic(func() string {
-							if m.descSig.Get() {
-								return "降序"
-							}
-							return "升序"
-						}, m.descSig.Get, func() { m.setOrderBy(m.orderBySig.Get()) })
-					})
-				})
-				components.GridCell(components.GridPlace{ColStart: 10, ColSpan: 3, RowStart: 2, RowSpan: 1}, func() {
-					components.ToolGroup("显示与视图", func() {
-						components.FilterPill("隐藏文件", m.showDotSig.Get, m.toggleShowDot)
-						components.FilterPill("列表", func() bool { return !m.viewGridSig.Get() }, func() {
-							if m.viewGridSig.Peek() {
-								m.toggleViewGrid()
-							}
-						})
-						components.FilterPill("网格", func() bool { return m.viewGridSig.Get() }, func() {
-							if !m.viewGridSig.Peek() {
-								m.toggleViewGrid()
-							}
-						})
-					})
-				})
-				ui.Show(m.selectMode.Get, func() {
-					components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 12, RowStart: 3, RowSpan: 1}, func() {
-						components.ToolGroup("批量操作", batchOps)
-					})
+			sh.filesBrowseToolbar(m, svc)
+		})
+	}, sh.cardGlassOptions()...).Style(style.Width(style.Fill))
+}
+
+func (sh *Shell) filesBrowseToolbar(m *filesModel, svc app.FileService) {
+	sortLabels := []string{"名称", "时间", "大小"}
+	sortSelected := ui.NewSignal(orderByFilterLabel(m.orderBySig.Peek()))
+	ui.Watch(m.orderBySig.Get, func(order string, _ string) {
+		sortSelected.Set(orderByFilterLabel(order))
+	})
+	viewLabels := []string{"列表", "网格"}
+	initialView := "列表"
+	if m.viewGridSig.Peek() {
+		initialView = "网格"
+	}
+	viewSelected := ui.NewSignal(initialView)
+	ui.Watch(m.viewGridSig.Get, func(grid bool, _ bool) {
+		if grid {
+			viewSelected.Set("网格")
+		} else {
+			viewSelected.Set("列表")
+		}
+	})
+
+	components.PageGrid(func() {
+		components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 9, RowStart: 1, RowSpan: 1}, func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space4), style.Wrap(true)).Children(func() {
+				filesToolbarTitle(m)
+				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
+					components.SecondaryButton("后退", m.goBack).Disabled(func() bool { return !m.canBackSig.Get() })
+					components.SecondaryButton("前进", m.goForward).Disabled(func() bool { return !m.canFwdSig.Get() })
+					components.SecondaryButton("上一级", m.goUp).Disabled(func() bool { return !m.canUpSig.Get() })
+					sh.filesBreadcrumbs(m)
 				})
 			})
 		})
-	}, sh.cardGlassOptions()...)
+		components.GridCell(components.GridPlace{ColStart: 10, ColSpan: 3, RowStart: 1, RowSpan: 1}, func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.End), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
+				components.SoftButton("上传", func() { sh.filePickUpload(m, svc) })
+				components.SecondaryButton("新建文件夹", func() { sh.filePromptNewFolder(m) })
+			})
+		})
+	})
+	filesToolbarDivider()
+	ui.Show(m.selectMode.Get, func() {
+		filesBatchBar(func() {
+			sh.fileBatchActions(m, false)
+		})
+	}, func() {
+		components.PageGrid(func() {
+			components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 7, RowStart: 1, RowSpan: 1}, func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
+					components.SecondaryButton("刷新", m.refresh)
+					components.SecondaryButton("回收站", m.toggleTrashMode)
+					ui.Text("排序").Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+					components.Segments("排序字段", sortLabels, sortSelected, func() {
+						m.setOrderBy(orderByFromFilterLabel(sortSelected.Peek()))
+					})
+					components.SecondaryButtonDynamic(func() string {
+						if m.descSig.Get() {
+							return "降序"
+						}
+						return "升序"
+					}, func() { m.setOrderBy(m.orderBySig.Peek()) })
+				})
+			})
+			components.GridCell(components.GridPlace{ColStart: 8, ColSpan: 5, RowStart: 1, RowSpan: 1}, func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.End), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
+					components.FilterPill("隐藏文件", m.showDotSig.Get, m.toggleShowDot)
+					components.Segments("视图方式", viewLabels, viewSelected, func() {
+						m.setViewGrid(viewSelected.Peek() == "网格")
+					})
+					components.SecondaryButton("多选", func() { m.setSelectMode(true) }).Tooltip("长按条目也可进入多选")
+				})
+			})
+		})
+	})
+}
+
+func (sh *Shell) filesTrashToolbar(m *filesModel) {
+	components.PageGrid(func() {
+		components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 9, RowStart: 1, RowSpan: 1}, func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space4), style.Wrap(true)).Children(func() {
+				filesToolbarTitle(m)
+				ui.Row().Style(style.Grow(1), style.MinWidth(0), style.Align(style.Center), style.Wrap(true)).Children(func() {
+					ui.Text("按删除时间倒序排列，恢复后文件回到原目录").
+						Style(style.FontSize(theme.FontLabel), style.TextColor(style.Palette.TextMuted))
+				})
+			})
+		})
+		components.GridCell(components.GridPlace{ColStart: 10, ColSpan: 3, RowStart: 1, RowSpan: 1}, func() {
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.End), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
+				components.SecondaryButton("返回文件", m.toggleTrashMode)
+				components.SecondaryButton("刷新", m.refresh)
+				components.DangerButton("清空回收站", func() { sh.fileRequestEmptyTrash(m) })
+			})
+		})
+	})
+	filesToolbarDivider()
+	ui.Show(m.selectMode.Get, func() {
+		filesBatchBar(func() {
+			sh.fileBatchActions(m, true)
+		})
+	}, func() {
+		components.PageGrid(func() {
+			components.GridCell(components.GridPlace{ColStart: 1, ColSpan: 9, RowStart: 1, RowSpan: 1}, func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Wrap(true)).Children(func() {
+					ui.Text("恢复前不会修改原文件内容；彻底删除与清空回收站不可撤销。").
+						Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
+				})
+			})
+			components.GridCell(components.GridPlace{ColStart: 10, ColSpan: 3, RowStart: 1, RowSpan: 1}, func() {
+				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.End)).Children(func() {
+					components.SecondaryButton("多选", func() { m.setSelectMode(true) })
+				})
+			})
+		})
+	})
+}
+
+func (sh *Shell) fileBatchActions(m *filesModel, trash bool) {
+	noSelection := func() bool { return m.selected.Len() == 0 }
+	ui.Text(func() string { return fmt.Sprintf("已选 %d 项", m.selected.Len()) }).
+		Style(style.FontSize(theme.FontLabel), theme.EmphasisWeight(style.Bold), style.TextColor(theme.AccentPillText), style.NoShrink(true))
+	components.SecondaryButton("全选当前页", func() { sh.fileSelectAllCurrent(m) })
+	components.SecondaryButton("清除选择", func() { m.selected.Clear() }).Disabled(noSelection)
+	if trash {
+		components.SoftButton("恢复", func() { sh.fileRequestRestore(m, false) }).Disabled(noSelection)
+		components.SecondaryButton("恢复到…", func() { sh.fileRequestRestore(m, true) }).Disabled(noSelection)
+		components.DangerButton("彻底删除", func() { sh.fileRequestTrashDelete(m) }).Disabled(noSelection)
+	} else {
+		components.SoftButton("下载选中", func() { sh.fileRequestDownload(m, m.selectedEntries()) }).Disabled(noSelection)
+		components.SecondaryButton("复制到…", func() { sh.filePickDestination(m, "copy", m.selectedEntries()) }).Disabled(noSelection)
+		components.SecondaryButton("移动到…", func() { sh.filePickDestination(m, "move", m.selectedEntries()) }).Disabled(noSelection)
+		components.DangerButton("移入回收站", func() { sh.fileRequestTrash(m, m.selectedEntries()) }).Disabled(noSelection)
+	}
+	components.SecondaryButton("退出多选", func() { m.setSelectMode(false) })
 }
