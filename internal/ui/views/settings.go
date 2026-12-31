@@ -319,6 +319,8 @@ func (sh *Shell) settings() {
 					ui.Text("外观配置保存在程序同级目录的 config.json，修改后立即生效").Style(s.FontSize(theme.FontCaption), s.TextColor(s.Palette.TextMuted))
 				})
 
+				sh.systemPowerPanel(cardOptions...)
+
 				components.Panel(func() {
 					ui.Text("主题模式").Style(s.FontSize(theme.FontBody), theme.EmphasisWeight(s.Bold))
 					ui.Text(func() string { return themeModeDescription(sh.appearance.Get().ThemeMode) }).

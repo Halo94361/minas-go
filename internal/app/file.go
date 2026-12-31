@@ -205,6 +205,9 @@ func (s *Services) Search(ctx context.Context, query FileSearchQuery) (FilePage,
 
 // CreateFolder 在指定目录下新建文件夹。
 func (s *Services) CreateFolder(ctx context.Context, parent, name string) error {
+	if err := s.ensureDeviceWritable(); err != nil {
+		return err
+	}
 	parent, err := s.ensureUnderRoots(ctx, parent)
 	if err != nil {
 		return err
@@ -230,6 +233,9 @@ func (s *Services) CreateFolder(ctx context.Context, parent, name string) error 
 
 // Rename 重命名文件或目录，保留调用方传入的完整新名称。
 func (s *Services) Rename(ctx context.Context, filePath, newName string) error {
+	if err := s.ensureDeviceWritable(); err != nil {
+		return err
+	}
 	cleaned, err := s.ensureUnderRoots(ctx, filePath)
 	if err != nil {
 		return err
@@ -261,6 +267,9 @@ func (s *Services) Rename(ctx context.Context, filePath, newName string) error {
 
 // Copy 复制文件或目录到目标目录。
 func (s *Services) Copy(ctx context.Context, paths []string, destDir string) error {
+	if err := s.ensureDeviceWritable(); err != nil {
+		return err
+	}
 	cleaned, dest, err := s.validateTransferPaths(ctx, paths, destDir)
 	if err != nil {
 		return err
@@ -277,6 +286,9 @@ func (s *Services) Copy(ctx context.Context, paths []string, destDir string) err
 
 // Move 移动文件或目录到目标目录。
 func (s *Services) Move(ctx context.Context, paths []string, destDir string) error {
+	if err := s.ensureDeviceWritable(); err != nil {
+		return err
+	}
 	cleaned, dest, err := s.validateTransferPaths(ctx, paths, destDir)
 	if err != nil {
 		return err
@@ -293,6 +305,9 @@ func (s *Services) Move(ctx context.Context, paths []string, destDir string) err
 
 // MoveToTrash 把文件或目录移入设备回收站。
 func (s *Services) MoveToTrash(ctx context.Context, paths []string) error {
+	if err := s.ensureDeviceWritable(); err != nil {
+		return err
+	}
 	cleaned, err := s.validatePaths(ctx, paths)
 	if err != nil {
 		return err
@@ -309,6 +324,9 @@ func (s *Services) MoveToTrash(ctx context.Context, paths []string) error {
 
 // DeletePermanently 永久删除文件或目录。
 func (s *Services) DeletePermanently(ctx context.Context, paths []string) error {
+	if err := s.ensureDeviceWritable(); err != nil {
+		return err
+	}
 	cleaned, err := s.validatePaths(ctx, paths)
 	if err != nil {
 		return err

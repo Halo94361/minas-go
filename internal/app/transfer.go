@@ -487,6 +487,9 @@ func uniqueLocalDownloadPath(dir, name string, st *transferState) string {
 
 // SubmitUpload 把本地文件或文件夹递归展开后加入上传队列，保留文件夹内部目录结构。
 func (s *Services) SubmitUpload(ctx context.Context, localPaths []string, destDir, conflict string) ([]FileTransferTask, error) {
+	if err := s.ensureDeviceWritable(); err != nil {
+		return nil, err
+	}
 	dest, err := s.ensureUnderRoots(ctx, destDir)
 	if err != nil {
 		return nil, err

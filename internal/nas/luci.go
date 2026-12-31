@@ -52,6 +52,10 @@ type Client struct {
 	mu           sync.Mutex
 	httpClient   *http.Client
 	webdavClient *http.Client
+
+	statusMu   sync.Mutex
+	statusSubs map[int]func(code int, path string)
+	statusSeq  int
 }
 
 // NewClient 校验设备地址与证书并创建 LuCI 客户端。
@@ -204,6 +208,7 @@ func (c *Client) doOnce(ctx context.Context, path string, payload []byte, out an
 	if err := json.Unmarshal(body, &env); err != nil {
 		return fmt.Errorf("解析设备响应 %s: %w", path, err)
 	}
+	c.emitStatusCode(env.Code, path)
 	if env.Code != 0 {
 		return &APIError{Code: env.Code, Message: resultMessage(env.Result)}
 	}

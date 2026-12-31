@@ -10,7 +10,7 @@
 - 模块路径：`minas-go`。创建 `go.mod` 后，包引用使用 `minas-go/internal/...` 的完整路径。
 - 本机环境：Windows，Git Bash，Go 1.27.5，Git 身份已配置。
 - 项目级技能：`.agents/skills/mygo-*` 提供 MyGo 用法、组件、桌面、Web、插件、动效与绘制指引。
-- 当前阶段：M1 应用外壳与概览、M2 相册核心链路（时间线、缩略图网格、照片查看器）已完成；M3 文件与传输主体（目录浏览、排序、详情预览、上传下载队列、文件操作、回收站与任务页）已完成，搜索、收藏、最近打开、拖拽上传与文件夹上传等待补；后续 M5 影视墙与插件（通用 Web 宿主与本地代理、影视墙独立侧边栏入口与播放桥接、迅雷与百度网盘插件），衔接说明见 `docs/开发计划.md`。
+- 当前阶段：M1 概览、M2 相册、M3 文件与传输（含 P1 的搜索/历史、收藏、最近打开、上传 Content-Range 续传、文件夹与拖拽上传、文档/音频系统程序打开）与 M4 任务与系统（设备任务控制/历史清理、相册下载入队统一队列、任务角标/合并通知/退出确认、设备忙状态拦截与写禁用、电源控制与轮询）均已完成代码与 mock 验证，写接口与电源实机效果待用户手动验证；下一阶段 M5 影视墙与插件（通用 Web 宿主与本地代理、影视墙独立侧边栏入口与播放桥接、迅雷与百度网盘插件），衔接说明见 `docs/开发计划.md`。
 - 界面导航固定为七个入口：概览、相册、文件、影视墙、任务、插件、设置。影视墙页面由设备提供并通过 Web 视图加载，播放走本地媒体流代理与本机原生播放器；插件页只管理迅雷与百度网盘两个插件，应用中心、插件市场与摄像头入口不纳入当前版本。
 
 `README.md` 保存项目简介、mock 界面预览截图、主要功能、运行环境、依赖准备、编译构建、首次配置运行、测试与许可证说明以及进度表。修改界面布局或功能后同步检查 README 对应章节与截图是否过时；`docs/screenshots/` 下的 10 张截图由 `internal/ui/views/readme_screenshots_test.go`（概览、相册、查看器、设置 6 张）与 `internal/ui/views/workspace_screenshots_test.go`（文件列表、文件详情、本机任务、设备任务历史 4 张）中的合成 mock 数据生成（界面测试与截图统一使用 mock 后端，不连接真实设备；测试默认跳过，PowerShell 设置 `$env:MINAS_SCREENSHOT_DIR = "docs/screenshots"` 后执行 `go test ./internal/ui/views -run 'TestGenerate(Readme|Workspace)Screenshots' -count=1 -v` 重新生成全部，或只运行 `TestGenerateWorkspaceScreenshots` 只更新文件与任务 4 张，相对路径按仓库根目录解析，本地 `fonts/` 有 MiSans 时中文显示最佳）。截图与文档一律使用合成数据，不截真实照片流；截图保存前把测试指针移到无悬停卡片/行位置并推进帧，避免 tooltip 与悬停高亮进入成品图。
@@ -79,6 +79,7 @@ cmd/minas-go  ->  internal/ui  ->  internal/app  ->  internal/nas
 ### 设备连接
 
 - LuCI 基地址为 `https://<ip>:443/cgi-bin/luci/`，请求方法为 POST，请求与响应使用 JSON。响应统一解析为 `{code, result, data}`，`code == 0` 视为成功。
+- 设备忙状态通过 `nas.Client` 的 LuCI 包络 `code` 观察者（`OnStatusCode`，在 `doOnce` 解析包络后回调，非零全推、`code==0` 按官方清单排除 `get_device_status`/`get_power_status`/`nas_power` 等接口）驱动，不是 `get_device_status` 的字段。`internal/app/system_state.go` 的 `deviceSystemState` 合并电源、风扇/UPS 与存储池 `modify` 状态，提供 `SystemService`（`SystemStatus`/`RefreshSystemStatus`/`PowerControl`/`SubscribeSystemStatus`，后台轮询按订阅数引用计数启停，正常 10s、关机 5s）。`NewShell` 通过类型断言可选绑定 `sh.systemService`，未绑定时 `deviceWriteEnabled` 恒为 true；全局横幅在 `deviceGlobalBanner`（仅在非 CanWrite 或 UPS 健康异常时挂载，正常状态零占位）。文件写操作按钮 `.Disabled(!sh.deviceWriteEnabled())`、UI handler 先过 `checkFileWriteAllowed()`（会弹 Toast，必须在 UI 上下文调用，测试用按钮点击触发）、后端写方法先过 `s.ensureDeviceWritable()`。电源按钮仅 `CanPower`（正常开机非忙）可用，必须二次确认弹窗；`nas.NASPower` 只对 `off`/`reboot` 白名单发 `POST /system/nas_power` 且绝不重试；自动化测试严禁对真实设备发送电源或任何写命令（`PowerControl` 测试只测本地状态拒绝，实机调用由用户手动验证）。
 - WebDAV 基地址为 `https://<ip>:5000/`，使用 Basic 认证。上传流程先写临时文件，调用 `filemgr/xxHashsum` 校验后通过 MOVE 落到目标路径。
 - MQTT 地址为 `wss://<ip>:443/mqtt`，使用客户端证书 mTLS，clientId 使用 `SmartStorage-<deviceUid>` 格式，用户名使用 `<uid>_<deviceUid>`，密码使用设备 token。
 - 固件与设备状态码、业务错误码在 `internal/nas` 与 `internal/app` 中集中定义，界面通过结构化错误读取。

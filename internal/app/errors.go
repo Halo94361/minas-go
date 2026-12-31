@@ -48,6 +48,10 @@ func wrapAppError(err error, code, message string) error {
 	}
 	var apiErr *nas.APIError
 	if errors.As(err, &apiErr) {
+		switch apiErr.Code {
+		case 1011, 1012, 1013, 1014, 1015, 1016, 1017, 1019:
+			return &AppError{Code: "DEVICE_BUSY", Message: nas.APIErrorDescription(apiErr.Code) + "，当前操作暂不可用", Cause: err}
+		}
 		return &AppError{Code: fmt.Sprintf("API_%d", apiErr.Code), Message: message, Cause: err}
 	}
 	return &AppError{Code: code, Message: message, Cause: err}

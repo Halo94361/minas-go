@@ -105,6 +105,9 @@ func (s *Services) Favorites(ctx context.Context, query FileQuery) (FilePage, er
 
 // SetFavorite 批量收藏或取消收藏文件。
 func (s *Services) SetFavorite(ctx context.Context, paths []string, favorite bool) error {
+	if err := s.ensureDeviceWritable(); err != nil {
+		return err
+	}
 	cleaned, err := s.validatePaths(ctx, paths)
 	if err != nil {
 		return err

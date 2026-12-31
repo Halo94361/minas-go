@@ -241,6 +241,9 @@ func (sh *Shell) fileClearSearchHistory(m *filesModel, svc app.FileService) {
 }
 
 func (sh *Shell) fileSetFavorite(m *filesModel, targets []app.FileEntry, favorite bool) {
+	if !sh.checkFileWriteAllowed() {
+		return
+	}
 	svc := sh.fileService
 	if svc == nil || len(targets) == 0 {
 		return

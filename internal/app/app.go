@@ -30,6 +30,7 @@ type Services struct {
 	video     *videoStreamState
 	file      *fileServiceState
 	transfer  *transferState
+	sys       *deviceSystemState
 
 	// systemFileOpener 与 filePreviewDownloader 为测试可注入点；为 nil 时使用系统默认实现。
 	systemFileOpener      func(localPath string) error
@@ -56,6 +57,7 @@ func (s *Services) ConfigFile() string {
 }
 
 func (s *Services) clientForDevice() (*nas.Client, config.Device, error) {
+	sysSt := s.systemState()
 	if s.pathsErr != nil {
 		return nil, config.Device{}, fmt.Errorf("计算便携数据目录: %w", s.pathsErr)
 	}
@@ -93,5 +95,6 @@ func (s *Services) clientForDevice() (*nas.Client, config.Device, error) {
 	}
 	s.client = client
 	s.clientKey = key
+	client.OnStatusCode(func(code int, _ string) { sysSt.applyLuCICode(code) })
 	return client, device, nil
 }

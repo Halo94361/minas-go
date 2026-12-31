@@ -68,6 +68,10 @@ type Shell struct {
 	postToUI         func(func())
 	desktopNotifier  func(title, body string)
 	quitApp          func()
+
+	systemService   app.SystemService
+	systemStatus    *ui.Signal[app.DeviceSystemStatus]
+	powerActionBusy *ui.Signal[bool]
 }
 
 // NewShell 创建页面集合。
@@ -90,6 +94,8 @@ func NewShell(service app.DashboardService, appearanceServices ...app.Appearance
 		taskActiveCount:   ui.NewSignal(0),
 		quitConfirmOpen:   ui.NewSignal(false),
 		quitPendingCount:  ui.NewSignal(0),
+		systemStatus:      ui.NewSignal(app.DefaultDeviceSystemStatus()),
+		powerActionBusy:   ui.NewSignal(false),
 	}
 	if albumService, ok := service.(app.AlbumService); ok {
 		sh.albumService = albumService
@@ -105,6 +111,9 @@ func NewShell(service app.DashboardService, appearanceServices ...app.Appearance
 		if transferService != nil {
 			sh.taskActiveCount.Set(app.ActiveTransferCount(transferService.TransferTasks()))
 		}
+	}
+	if systemService, ok := service.(app.SystemService); ok {
+		sh.systemService = systemService
 	}
 	return sh
 }
@@ -219,11 +228,21 @@ func (sh *Shell) Home() {
 			c.SetTheme(currentLight)
 		}
 	})
+	if sh.systemService != nil {
+		unsubSys := sh.systemService.SubscribeSystemStatus(func(snap app.DeviceSystemStatus) {
+			c.Post(func() { sh.systemStatus.Set(snap) })
+		})
+		ui.OnCleanup(unsubSys)
+		sh.refreshSystemStatusAsync()
+	}
 	ui.Watch(sh.page.Get, func(page, prev string) {
 		if page == "album" && prev != "album" {
 			if m := sh.albumModel; m != nil {
 				m.showAlbumPicker()
 			}
+		}
+		if page != prev && sh.systemService != nil {
+			sh.refreshSystemStatusAsync()
 		}
 	})
 	vibrant := c.Vibrancy()
@@ -283,12 +302,15 @@ func (sh *Shell) Home() {
 						})
 					}, sh.cardGlassOptions()...)
 				})
-				ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinWidth(0), style.MinHeight(0), style.Height(style.Fill)).Children(func() {
-					ui.Show(func() bool { return sh.page.Get() == "overview" }, sh.overview, func() {
-						ui.Show(func() bool { return sh.page.Get() == "album" }, sh.album, func() {
-							ui.Show(func() bool { return sh.page.Get() == "files" }, sh.files, func() {
-								ui.Show(func() bool { return sh.page.Get() == "tasks" }, sh.tasks, func() {
-									ui.Show(func() bool { return sh.page.Get() == "settings" }, sh.settings, sh.placeholder)
+				ui.Column().Style(style.Grow(1), style.Width(style.Fill), style.MinWidth(0), style.MinHeight(0), style.Height(style.Fill), style.Gap(theme.Space3)).Children(func() {
+					sh.deviceGlobalBanner()
+					ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinWidth(0), style.MinHeight(0)).Children(func() {
+						ui.Show(func() bool { return sh.page.Get() == "overview" }, sh.overview, func() {
+							ui.Show(func() bool { return sh.page.Get() == "album" }, sh.album, func() {
+								ui.Show(func() bool { return sh.page.Get() == "files" }, sh.files, func() {
+									ui.Show(func() bool { return sh.page.Get() == "tasks" }, sh.tasks, func() {
+										ui.Show(func() bool { return sh.page.Get() == "settings" }, sh.settings, sh.placeholder)
+									})
 								})
 							})
 						})

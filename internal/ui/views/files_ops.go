@@ -118,6 +118,9 @@ func (sh *Shell) pickUploadFolder() (string, bool, error) {
 }
 
 func (sh *Shell) fileCanUploadHere(m *filesModel) bool {
+	if !sh.checkFileWriteAllowed() {
+		return false
+	}
 	if sh.transferService == nil {
 		components.Toast("传输服务未初始化")
 		return false
@@ -247,6 +250,9 @@ func (sh *Shell) filePromptRename(m *filesModel, entry app.FileEntry) {
 }
 
 func (sh *Shell) fileConfirmName(m *filesModel, svc app.FileService) {
+	if !sh.checkFileWriteAllowed() {
+		return
+	}
 	name := strings.TrimSpace(m.nameInput.Peek())
 	if name == "" {
 		m.nameHintS.Set("名称不能为空")
@@ -288,6 +294,9 @@ func (sh *Shell) fileRequestTrash(m *filesModel, entries []app.FileEntry) {
 }
 
 func (sh *Shell) fileExecuteTrash(m *filesModel) {
+	if !sh.checkFileWriteAllowed() {
+		return
+	}
 	targets := append([]app.FileEntry(nil), m.confirmEntries...)
 	m.trashConfirmOpen.Set(false)
 	svc := sh.fileService
@@ -317,6 +326,9 @@ func (sh *Shell) fileRequestPermanentDelete(m *filesModel, entries []app.FileEnt
 }
 
 func (sh *Shell) fileExecutePermanentDelete(m *filesModel) {
+	if !sh.checkFileWriteAllowed() {
+		return
+	}
 	targets := append([]app.FileEntry(nil), m.confirmEntries...)
 	m.deleteConfirmOpen.Set(false)
 	svc := sh.fileService
@@ -372,6 +384,9 @@ func (sh *Shell) fileRequestRestore(m *filesModel, toDir bool) {
 }
 
 func (sh *Shell) fileExecuteRestore(m *filesModel, toDir bool, dest string) {
+	if !sh.checkFileWriteAllowed() {
+		return
+	}
 	req := m.confirmTrash
 	m.confirmTrash = app.TrashRequest{}
 	m.restoreConfirmOpen.Set(false)
@@ -404,6 +419,9 @@ func (sh *Shell) fileRequestTrashDelete(m *filesModel) {
 }
 
 func (sh *Shell) fileExecuteTrashDelete(m *filesModel) {
+	if !sh.checkFileWriteAllowed() {
+		return
+	}
 	req := m.confirmTrash
 	m.confirmTrash = app.TrashRequest{}
 	m.purgeConfirmOpen.Set(false)
@@ -426,6 +444,9 @@ func (sh *Shell) fileRequestEmptyTrash(m *filesModel) {
 }
 
 func (sh *Shell) fileExecuteEmptyTrash(m *filesModel) {
+	if !sh.checkFileWriteAllowed() {
+		return
+	}
 	m.emptyTrashOpen.Set(false)
 	svc := sh.fileService
 	if svc == nil {
@@ -465,6 +486,9 @@ func (sh *Shell) filePickDestination(m *filesModel, action string, entries []app
 }
 
 func (sh *Shell) fileConfirmDestination(m *filesModel, svc app.FileService, dest string) {
+	if !sh.checkFileWriteAllowed() {
+		return
+	}
 	mode := m.dirPickMode
 	targets := append([]app.FileEntry(nil), m.dirPickTargets...)
 	trashReq := m.dirPickTrash

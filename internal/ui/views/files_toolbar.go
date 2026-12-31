@@ -202,9 +202,9 @@ func (sh *Shell) filesBrowseToolbar(m *filesModel, svc app.FileService) {
 		})
 		components.GridCell(components.GridPlace{ColStart: 10, ColSpan: 3, RowStart: 1, RowSpan: 1}, func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.End), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
-				components.SoftButton("上传", func() { sh.filePickUpload(m, svc) }).Tooltip("选择本地文件上传")
-				components.SecondaryButton("上传文件夹", func() { sh.filePickUploadFolder(m) }).Tooltip("递归上传整个文件夹到当前目录，也可直接拖拽文件或文件夹到列表")
-				components.SecondaryButton("新建文件夹", func() { sh.filePromptNewFolder(m) })
+				components.SoftButton("上传", func() { sh.filePickUpload(m, svc) }).Disabled(func() bool { return !sh.deviceWriteEnabled() }).Tooltip("选择本地文件上传")
+				components.SecondaryButton("上传文件夹", func() { sh.filePickUploadFolder(m) }).Disabled(func() bool { return !sh.deviceWriteEnabled() }).Tooltip("递归上传整个文件夹到当前目录，也可直接拖拽文件或文件夹到列表")
+				components.SecondaryButton("新建文件夹", func() { sh.filePromptNewFolder(m) }).Disabled(func() bool { return !sh.deviceWriteEnabled() })
 			})
 		})
 	})
@@ -261,7 +261,7 @@ func (sh *Shell) filesTrashToolbar(m *filesModel) {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.End), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
 				components.SecondaryButton("返回文件", m.toggleTrashMode)
 				components.SecondaryButton("刷新", m.refresh)
-				components.DangerButton("清空回收站", func() { sh.fileRequestEmptyTrash(m) })
+				components.DangerButton("清空回收站", func() { sh.fileRequestEmptyTrash(m) }).Disabled(func() bool { return !sh.deviceWriteEnabled() })
 			})
 		})
 	})
@@ -289,21 +289,22 @@ func (sh *Shell) filesTrashToolbar(m *filesModel) {
 
 func (sh *Shell) fileBatchActions(m *filesModel, trash bool) {
 	noSelection := func() bool { return m.selected.Len() == 0 }
+	noWrite := func() bool { return noSelection() || !sh.deviceWriteEnabled() }
 	ui.Text(func() string { return fmt.Sprintf("已选 %d 项", m.selected.Len()) }).
 		Style(style.FontSize(theme.FontLabel), theme.EmphasisWeight(style.Bold), style.TextColor(theme.AccentPillText), style.NoShrink(true))
 	components.SecondaryButton("全选当前页", func() { sh.fileSelectAllCurrent(m) })
 	components.SecondaryButton("清除选择", func() { m.selected.Clear() }).Disabled(noSelection)
 	if trash {
-		components.SoftButton("恢复", func() { sh.fileRequestRestore(m, false) }).Disabled(noSelection)
-		components.SecondaryButton("恢复到…", func() { sh.fileRequestRestore(m, true) }).Disabled(noSelection)
-		components.DangerButton("彻底删除", func() { sh.fileRequestTrashDelete(m) }).Disabled(noSelection)
+		components.SoftButton("恢复", func() { sh.fileRequestRestore(m, false) }).Disabled(noWrite)
+		components.SecondaryButton("恢复到…", func() { sh.fileRequestRestore(m, true) }).Disabled(noWrite)
+		components.DangerButton("彻底删除", func() { sh.fileRequestTrashDelete(m) }).Disabled(noWrite)
 	} else {
 		components.SoftButton("下载选中", func() { sh.fileRequestDownload(m, m.selectedEntries()) }).Disabled(noSelection)
-		components.SecondaryButton("收藏选中", func() { sh.fileSetFavorite(m, m.selectedEntries(), true) }).Disabled(noSelection)
-		components.SecondaryButton("取消收藏选中", func() { sh.fileSetFavorite(m, m.selectedEntries(), false) }).Disabled(noSelection)
-		components.SecondaryButton("复制到…", func() { sh.filePickDestination(m, "copy", m.selectedEntries()) }).Disabled(noSelection)
-		components.SecondaryButton("移动到…", func() { sh.filePickDestination(m, "move", m.selectedEntries()) }).Disabled(noSelection)
-		components.DangerButton("移入回收站", func() { sh.fileRequestTrash(m, m.selectedEntries()) }).Disabled(noSelection)
+		components.SecondaryButton("收藏选中", func() { sh.fileSetFavorite(m, m.selectedEntries(), true) }).Disabled(noWrite)
+		components.SecondaryButton("取消收藏选中", func() { sh.fileSetFavorite(m, m.selectedEntries(), false) }).Disabled(noWrite)
+		components.SecondaryButton("复制到…", func() { sh.filePickDestination(m, "copy", m.selectedEntries()) }).Disabled(noWrite)
+		components.SecondaryButton("移动到…", func() { sh.filePickDestination(m, "move", m.selectedEntries()) }).Disabled(noWrite)
+		components.DangerButton("移入回收站", func() { sh.fileRequestTrash(m, m.selectedEntries()) }).Disabled(noWrite)
 	}
 	components.SecondaryButton("退出多选", func() { m.setSelectMode(false) })
 }
