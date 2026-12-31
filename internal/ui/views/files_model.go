@@ -50,14 +50,19 @@ type filePreviewState struct {
 }
 
 type fileMoreRequest struct {
-	Seq        int64
-	Trash      bool
-	Path       string
-	Token      string
-	OrderBy    string
-	Desc       bool
-	ShowDot    bool
-	TrashToken string
+	Seq          int64
+	Trash        bool
+	Path         string
+	Token        string
+	OrderBy      string
+	Desc         bool
+	ShowDot      bool
+	TrashToken   string
+	Source       string
+	SearchActive bool
+	Keyword      string
+	SearchType   string
+	ScopeCurrent bool
 }
 
 type fileBreadcrumb struct {
@@ -99,11 +104,20 @@ type filesModel struct {
 	canFwdSig  *ui.Signal[bool]
 	canUpSig   *ui.Signal[bool]
 
-	trashModeSig *ui.Signal[bool]
-	entriesSig   *ui.Signal[[]app.FileEntry]
-	trashSig     *ui.Signal[[]app.TrashItem]
-	metaSig      *ui.Signal[fileListMeta]
-	trashMetaSig *ui.Signal[fileListMeta]
+	trashModeSig         *ui.Signal[bool]
+	sourceModeSig        *ui.Signal[string]
+	searchInput          *ui.Signal[string]
+	searchApplied        *ui.Signal[string]
+	searchActiveSig      *ui.Signal[bool]
+	searchTypeSig        *ui.Signal[string]
+	searchScopeCurSig    *ui.Signal[bool]
+	searchHistorySig     *ui.Signal[[]string]
+	searchHistoryTick    *ui.Signal[int]
+	clearOpenHistoryOpen *ui.Signal[bool]
+	entriesSig           *ui.Signal[[]app.FileEntry]
+	trashSig             *ui.Signal[[]app.TrashItem]
+	metaSig              *ui.Signal[fileListMeta]
+	trashMetaSig         *ui.Signal[fileListMeta]
 
 	orderBySig    *ui.Signal[string]
 	descSig       *ui.Signal[bool]
@@ -162,47 +176,56 @@ func newFilesModel() *filesModel {
 		rootsSig: ui.NewSignalFunc(fileRootsState{}, func(a, b fileRootsState) bool {
 			return a.Ready == b.Ready && a.ErrText == b.ErrText && slices.Equal(a.Roots, b.Roots)
 		}),
-		pathSig:            ui.NewSignal(""),
-		canBackSig:         ui.NewSignal(false),
-		canFwdSig:          ui.NewSignal(false),
-		canUpSig:           ui.NewSignal(false),
-		trashModeSig:       ui.NewSignal(false),
-		entriesSig:         ui.NewSignalFunc[[]app.FileEntry](nil, slices.Equal[[]app.FileEntry]),
-		trashSig:           ui.NewSignalFunc[[]app.TrashItem](nil, slices.Equal[[]app.TrashItem]),
-		metaSig:            ui.NewSignal(fileListMeta{}),
-		trashMetaSig:       ui.NewSignal(fileListMeta{}),
-		orderBySig:         ui.NewSignal("name"),
-		descSig:            ui.NewSignal(false),
-		showDotSig:         ui.NewSignal(false),
-		viewGridSig:        ui.NewSignal(false),
-		selectMode:         ui.NewSignal(false),
-		selected:           ui.NewSet[string](),
-		reloadTick:         ui.NewSignal(0),
-		trashTick:          ui.NewSignal(0),
-		cursorPathSig:      ui.NewSignal(""),
-		revealPathSig:      ui.NewSignal(""),
-		gridWidthSig:       ui.NewSignal(theme.FileGridCardMinWidth * 4),
-		detailTargetSig:    ui.NewSignal(""),
-		detailSig:          ui.NewSignalFunc(fileDetailState{}, stateEqual),
-		previewTarget:      ui.NewSignal(""),
-		previewSig:         ui.NewSignalFunc(filePreviewState{}, previewEqual),
-		previewTextSig:     ui.NewSignal(""),
-		trashConfirmOpen:   ui.NewSignal(false),
-		deleteConfirmOpen:  ui.NewSignal(false),
-		restoreConfirmOpen: ui.NewSignal(false),
-		purgeConfirmOpen:   ui.NewSignal(false),
-		emptyTrashOpen:     ui.NewSignal(false),
-		uploadOpen:         ui.NewSignal(false),
-		nameOpen:           ui.NewSignal(false),
-		nameTitleS:         ui.NewSignal(""),
-		nameHintS:          ui.NewSignal(""),
-		nameInput:          ui.NewSignal(""),
-		dirPickOpen:        ui.NewSignal(false),
-		dirPickParent:      ui.NewSignal(""),
-		dirPickEntries:     ui.NewSignalFunc[[]app.FileEntry](nil, slices.Equal[[]app.FileEntry]),
-		dirPickMeta:        ui.NewSignal(fileListMeta{}),
-		dirPickTick:        ui.NewSignal(0),
-		downloadPicking:    ui.NewSignal(false),
+		pathSig:              ui.NewSignal(""),
+		canBackSig:           ui.NewSignal(false),
+		canFwdSig:            ui.NewSignal(false),
+		canUpSig:             ui.NewSignal(false),
+		trashModeSig:         ui.NewSignal(false),
+		sourceModeSig:        ui.NewSignal("files"),
+		searchInput:          ui.NewSignal(""),
+		searchApplied:        ui.NewSignal(""),
+		searchActiveSig:      ui.NewSignal(false),
+		searchTypeSig:        ui.NewSignal(app.FileSearchTypeAll),
+		searchScopeCurSig:    ui.NewSignal(false),
+		searchHistorySig:     ui.NewSignalFunc[[]string]([]string{}, slices.Equal[[]string]),
+		searchHistoryTick:    ui.NewSignal(1),
+		clearOpenHistoryOpen: ui.NewSignal(false),
+		entriesSig:           ui.NewSignalFunc[[]app.FileEntry](nil, slices.Equal[[]app.FileEntry]),
+		trashSig:             ui.NewSignalFunc[[]app.TrashItem](nil, slices.Equal[[]app.TrashItem]),
+		metaSig:              ui.NewSignal(fileListMeta{}),
+		trashMetaSig:         ui.NewSignal(fileListMeta{}),
+		orderBySig:           ui.NewSignal("name"),
+		descSig:              ui.NewSignal(false),
+		showDotSig:           ui.NewSignal(false),
+		viewGridSig:          ui.NewSignal(false),
+		selectMode:           ui.NewSignal(false),
+		selected:             ui.NewSet[string](),
+		reloadTick:           ui.NewSignal(0),
+		trashTick:            ui.NewSignal(0),
+		cursorPathSig:        ui.NewSignal(""),
+		revealPathSig:        ui.NewSignal(""),
+		gridWidthSig:         ui.NewSignal(theme.FileGridCardMinWidth * 4),
+		detailTargetSig:      ui.NewSignal(""),
+		detailSig:            ui.NewSignalFunc(fileDetailState{}, stateEqual),
+		previewTarget:        ui.NewSignal(""),
+		previewSig:           ui.NewSignalFunc(filePreviewState{}, previewEqual),
+		previewTextSig:       ui.NewSignal(""),
+		trashConfirmOpen:     ui.NewSignal(false),
+		deleteConfirmOpen:    ui.NewSignal(false),
+		restoreConfirmOpen:   ui.NewSignal(false),
+		purgeConfirmOpen:     ui.NewSignal(false),
+		emptyTrashOpen:       ui.NewSignal(false),
+		uploadOpen:           ui.NewSignal(false),
+		nameOpen:             ui.NewSignal(false),
+		nameTitleS:           ui.NewSignal(""),
+		nameHintS:            ui.NewSignal(""),
+		nameInput:            ui.NewSignal(""),
+		dirPickOpen:          ui.NewSignal(false),
+		dirPickParent:        ui.NewSignal(""),
+		dirPickEntries:       ui.NewSignalFunc[[]app.FileEntry](nil, slices.Equal[[]app.FileEntry]),
+		dirPickMeta:          ui.NewSignal(fileListMeta{}),
+		dirPickTick:          ui.NewSignal(0),
+		downloadPicking:      ui.NewSignal(false),
 	}
 	return m
 }
@@ -288,7 +311,10 @@ func (m *filesModel) openPath(target string) {
 	}
 	m.path = cleaned
 	m.pathSig.Set(cleaned)
+	m.sourceModeSig.Set("files")
 	m.trashModeSig.Set(false)
+	m.searchActiveSig.Set(false)
+	m.searchApplied.Set("")
 	m.setSelectMode(false)
 	m.clearDetail()
 	m.beginLoad()
@@ -304,6 +330,11 @@ func (m *filesModel) goBack() {
 	m.fwdStack = append(m.fwdStack, m.path)
 	m.path = prev
 	m.pathSig.Set(prev)
+	if !m.trashModeSig.Peek() {
+		m.sourceModeSig.Set("files")
+	}
+	m.searchActiveSig.Set(false)
+	m.searchApplied.Set("")
 	m.setSelectMode(false)
 	m.clearDetail()
 	m.beginLoad()
@@ -319,6 +350,11 @@ func (m *filesModel) goForward() {
 	m.backStack = append(m.backStack, m.path)
 	m.path = next
 	m.pathSig.Set(next)
+	if !m.trashModeSig.Peek() {
+		m.sourceModeSig.Set("files")
+	}
+	m.searchActiveSig.Set(false)
+	m.searchApplied.Set("")
 	m.setSelectMode(false)
 	m.clearDetail()
 	m.beginLoad()
@@ -346,19 +382,11 @@ func (m *filesModel) refresh() {
 }
 
 func (m *filesModel) toggleTrashMode() {
-	enable := !m.trashModeSig.Peek()
-	m.trashModeSig.Set(enable)
-	m.setSelectMode(false)
-	m.clearDetail()
-	m.selected.Clear()
-	if enable {
-		m.beginTrashLoad()
-		m.trashTick.Update(func(n int) int { return n + 1 })
+	if m.trashModeSig.Peek() {
+		m.setSourceMode("files")
 	} else {
-		m.beginLoad()
-		m.requestReload()
+		m.setSourceMode("trash")
 	}
-	m.updateNavState()
 }
 
 func (m *filesModel) setOrderBy(orderBy string) {
@@ -518,14 +546,19 @@ func (m *filesModel) startLoadMore() {
 	m.meta.Loading = true
 	m.metaSig.Set(m.meta)
 	req := fileMoreRequest{
-		Seq:        m.nextMoreSeq,
-		Path:       m.path,
-		Token:      m.meta.Token,
-		OrderBy:    m.orderBySig.Peek(),
-		Desc:       m.descSig.Peek(),
-		ShowDot:    m.showDotSig.Peek(),
-		Trash:      false,
-		TrashToken: "",
+		Seq:          m.nextMoreSeq,
+		Path:         m.path,
+		Token:        m.meta.Token,
+		OrderBy:      m.orderBySig.Peek(),
+		Desc:         m.descSig.Peek(),
+		ShowDot:      m.showDotSig.Peek(),
+		Trash:        false,
+		TrashToken:   "",
+		Source:       m.sourceModeSig.Peek(),
+		SearchActive: m.searchActiveSig.Peek(),
+		Keyword:      m.searchApplied.Peek(),
+		SearchType:   m.searchTypeSig.Peek(),
+		ScopeCurrent: m.searchScopeCurSig.Peek(),
 	}
 	m.moreReq.Set(req)
 }
@@ -544,6 +577,15 @@ func (m *filesModel) startLoadMoreTrash() {
 func (m *filesModel) entriesSummary() string {
 	if m.trashModeSig.Get() {
 		return fmt.Sprintf("回收站 · %d 项", len(m.trashSig.Get()))
+	}
+	switch m.sourceModeSig.Get() {
+	case "favorite":
+		return fmt.Sprintf("收藏 · %d 项", len(m.entriesSig.Get()))
+	case "recent":
+		return fmt.Sprintf("最近打开 · %d 项", len(m.entriesSig.Get()))
+	}
+	if m.searchActiveSig.Get() {
+		return fmt.Sprintf("搜索到 %d 个项目", len(m.entriesSig.Get()))
 	}
 	total := m.metaSig.Get().Total
 	if total > 0 {

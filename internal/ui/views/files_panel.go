@@ -216,6 +216,16 @@ func filesDetailActions(sh *Shell, m *filesModel) {
 					sh.openFileImageViewer(m, m.detailSig.Peek().Entry)
 				})
 			})
+			components.SecondaryButtonDynamic(func() string {
+				if m.detailSig.Get().Entry.Favorite {
+					return "取消收藏"
+				}
+				return "添加收藏"
+			}, func() {
+				if entry := m.detailSig.Peek().Entry; entry.Path != "" {
+					sh.fileSetFavorite(m, []app.FileEntry{entry}, !entry.Favorite)
+				}
+			})
 			components.SecondaryButton("重命名", func() {
 				if entry := m.detailSig.Peek().Entry; entry.Path != "" {
 					sh.filePromptRename(m, entry)

@@ -55,6 +55,24 @@ func (m *workspaceShotMock) Detail(ctx context.Context, filePath string) (app.Fi
 func (m *workspaceShotMock) Search(ctx context.Context, q app.FileSearchQuery) (app.FilePage, error) {
 	return m.files.Search(ctx, q)
 }
+func (m *workspaceShotMock) Favorites(ctx context.Context, q app.FileQuery) (app.FilePage, error) {
+	return m.files.Favorites(ctx, q)
+}
+func (m *workspaceShotMock) SetFavorite(ctx context.Context, paths []string, fav bool) error {
+	return m.files.SetFavorite(ctx, paths, fav)
+}
+func (m *workspaceShotMock) SearchHistory(ctx context.Context) ([]string, error) {
+	return m.files.SearchHistory(ctx)
+}
+func (m *workspaceShotMock) ClearSearchHistory(ctx context.Context) error {
+	return m.files.ClearSearchHistory(ctx)
+}
+func (m *workspaceShotMock) OpenHistory(ctx context.Context) ([]app.FileEntry, error) {
+	return m.files.OpenHistory(ctx)
+}
+func (m *workspaceShotMock) DeleteOpenHistory(ctx context.Context, paths []string) error {
+	return m.files.DeleteOpenHistory(ctx, paths)
+}
 func (m *workspaceShotMock) CreateFolder(ctx context.Context, parent, name string) error {
 	return m.files.CreateFolder(ctx, parent, name)
 }

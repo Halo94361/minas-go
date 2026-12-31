@@ -20,6 +20,7 @@ type FileEntry struct {
 	ModifiedAt     time.Time
 	IsDir          bool
 	Children       int
+	AccessMillis   int64
 	Favorite       bool
 	DualBackup     bool
 	Shared         bool
@@ -81,6 +82,12 @@ type FileService interface {
 	List(ctx context.Context, query FileQuery) (FilePage, error)
 	Detail(ctx context.Context, filePath string) (FileDetail, error)
 	Search(ctx context.Context, query FileSearchQuery) (FilePage, error)
+	Favorites(ctx context.Context, query FileQuery) (FilePage, error)
+	SetFavorite(ctx context.Context, paths []string, favorite bool) error
+	SearchHistory(ctx context.Context) ([]string, error)
+	ClearSearchHistory(ctx context.Context) error
+	OpenHistory(ctx context.Context) ([]FileEntry, error)
+	DeleteOpenHistory(ctx context.Context, paths []string) error
 	CreateFolder(ctx context.Context, parent, name string) error
 	Rename(ctx context.Context, filePath, newName string) error
 	Copy(ctx context.Context, paths []string, destDir string) error
@@ -174,45 +181,24 @@ func (s *Services) Detail(ctx context.Context, filePath string) (FileDetail, err
 
 // Search 按名称与类型搜索文件。
 func (s *Services) Search(ctx context.Context, query FileSearchQuery) (FilePage, error) {
+	var parent string
+	if query.ScopeCurrent && strings.TrimSpace(query.Parent) != "" {
+		cleaned, pathErr := s.ensureUnderRoots(ctx, query.Parent)
+		if pathErr != nil {
+			return FilePage{}, pathErr
+		}
+		parent = cleaned
+	}
 	client, _, err := s.clientForDevice()
 	if err != nil {
 		return FilePage{}, wrapAppError(err, "CONFIG", "读取设备连接配置失败")
 	}
-	fileType := strings.TrimSpace(query.Type)
-	if fileType == "" {
-		fileType = "all"
-	}
-	options := nas.FileSearchOptions{Option: []string{}}
-	keyword := strings.TrimSpace(query.Keyword)
-	if keyword != "" {
-		options.Option = append(options.Option, "name")
-		options.Name = &nas.FileNameFilter{Value: keyword, WholeWordMatch: false}
-	}
-	if query.ScopeCurrent && strings.TrimSpace(query.Parent) != "" {
-		parent, pathErr := s.ensureUnderRoots(ctx, query.Parent)
-		if pathErr != nil {
-			return FilePage{}, pathErr
-		}
-		options.Option = append([]string{"path"}, options.Option...)
-		options.Path = &nas.FilePathSpec{Parent: parent, Recursion: true}
-	}
-	orderBy := normalizeFileOrder(query.OrderBy)
-	pageSize := query.PageSize
-	if pageSize <= 0 {
-		pageSize = 200
-	}
-	page, err := client.SearchFiles(ctx, nas.FileSearchRequest{
-		Type:        fileType,
-		Page:        nas.FilePageRequest{Size: pageSize, Token: strings.TrimSpace(query.Token)},
-		Order:       nas.FileOrder{Basis: orderBy, Desc: query.Desc},
-		ShowDotfile: false,
-		Options:     options,
-	})
+	page, err := client.SearchFiles(ctx, buildFileSearchRequest(query, parent))
 	if err != nil {
 		return FilePage{}, wrapAppError(err, "FILE_SEARCH", "搜索文件失败")
 	}
 	out := mapFilePage(page)
-	out.HasMore = out.NextToken != "" && len(out.Entries) >= pageSize
+	out.HasMore = out.NextToken != "" && len(out.Entries) >= outPageSize(query.PageSize)
 	return out, nil
 }
 
@@ -386,6 +372,7 @@ func mapFilePage(page nas.FilePage) FilePage {
 
 func mapFileEntry(item nas.FileEntry) FileEntry {
 	modifiedMillis, modifiedAt := parseMillisString(item.ModifiedTime)
+	accessMillis, _ := parseMillisString(item.AccessTime)
 	return FileEntry{
 		Name:           item.Name,
 		Parent:         item.Parent,
@@ -395,6 +382,7 @@ func mapFileEntry(item nas.FileEntry) FileEntry {
 		ModifiedAt:     modifiedAt,
 		IsDir:          item.XAttr.Directory,
 		Children:       item.XAttr.Children,
+		AccessMillis:   accessMillis,
 		Favorite:       item.XAttr.Favorite,
 		DualBackup:     item.XAttr.DualBackup,
 		Shared:         item.XAttr.Share,

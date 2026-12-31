@@ -40,6 +40,7 @@ type FileEntry struct {
 	Parent       string     `json:"parent"`
 	Size         ByteSize   `json:"size"`
 	ModifiedTime FlexString `json:"modified_time"`
+	AccessTime   FlexString `json:"access_time,omitempty"`
 	XAttr        FileXAttr  `json:"xattr"`
 }
 

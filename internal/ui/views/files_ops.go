@@ -418,6 +418,21 @@ func (sh *Shell) fileContextMenu(m *filesModel, menu *ui.Menu, entry app.FileEnt
 		}
 	}
 	menu.Item("下载" + suffix).OnClick(func() { sh.fileRequestDownload(m, targets) })
+	allFavorite := len(targets) > 0
+	for _, target := range targets {
+		if !target.Favorite {
+			allFavorite = false
+			break
+		}
+	}
+	if allFavorite {
+		menu.Item("取消收藏" + suffix).OnClick(func() { sh.fileSetFavorite(m, targets, false) })
+	} else {
+		menu.Item("添加收藏" + suffix).OnClick(func() { sh.fileSetFavorite(m, targets, true) })
+	}
+	if m.sourceModeSig.Peek() == "recent" {
+		menu.Item("从最近打开移除" + suffix).OnClick(func() { sh.fileDeleteOpenHistory(m, targets) })
+	}
 	if len(targets) == 1 {
 		menu.Item("重命名").OnClick(func() { sh.filePromptRename(m, entry) })
 	}
@@ -553,6 +568,11 @@ func (sh *Shell) filesDialogs(m *filesModel, svc app.FileService) {
 	ui.AlertDialog(m.emptyTrashOpen, "清空回收站", "回收站中的所有条目将被永久删除，此操作无法恢复。",
 		ui.AlertButton{Label: "取消"}, ui.AlertButton{Label: "清空回收站", Destructive: true, OnClick: func() {
 			sh.fileExecuteEmptyTrash(m)
+		}})
+
+	ui.AlertDialog(m.clearOpenHistoryOpen, "清空最近打开记录", "仅从最近打开列表移除全部记录，不会删除设备上的文件。",
+		ui.AlertButton{Label: "取消"}, ui.AlertButton{Label: "确认清空记录", Destructive: true, OnClick: func() {
+			sh.fileClearOpenHistory(m, svc)
 		}})
 
 	// 目录选择弹窗

@@ -37,6 +37,13 @@ type fakeFileBackend struct {
 	dirEntries     map[string][]app.FileEntry
 	previewByName  map[string]app.FilePreview
 	originalCalls  []string
+	searchResult   app.FilePage
+	favoriteItems  []app.FileEntry
+	searchHistory  []string
+	openHistory    []app.FileEntry
+	favActions     []favoriteAction
+	clearHistoryN  int
+	delOpenCalls   [][]string
 }
 
 var testPNG = func() []byte {
@@ -104,9 +111,11 @@ func (f *fakeFileBackend) Detail(ctx context.Context, filePath string) (app.File
 
 func (f *fakeFileBackend) Search(ctx context.Context, query app.FileSearchQuery) (app.FilePage, error) {
 	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.searchCalls = append(f.searchCalls, query)
-	f.mu.Unlock()
-	return app.FilePage{}, nil
+	page := f.searchResult
+	page.Entries = append([]app.FileEntry(nil), f.searchResult.Entries...)
+	return page, nil
 }
 
 func (f *fakeFileBackend) CreateFolder(ctx context.Context, parent, name string) error {

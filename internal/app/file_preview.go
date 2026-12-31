@@ -9,6 +9,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 	"unicode/utf8"
 
@@ -259,11 +260,25 @@ func (s *Services) OpenExternalFile(ctx context.Context, entry FileEntry) error 
 	}
 	if pot := findPotPlayer(); pot != "" {
 		if err := startDetachedProcess(pot, streamURL); err == nil {
+			s.recordOpenHistoryAsync(entry.Path)
 			return nil
 		}
 	}
 	if err := startDetachedProcess("rundll32.exe", "url.dll,FileProtocolHandler", streamURL); err != nil {
 		return wrapAppError(err, "FILE_EXTERNAL", "调用外部播放器失败，请改用下载到本地播放")
 	}
+	s.recordOpenHistoryAsync(entry.Path)
 	return nil
+}
+
+func (s *Services) recordOpenHistoryAsync(filePath string) {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		client, _, err := s.clientForDevice()
+		if err != nil {
+			return
+		}
+		_ = client.AddOpenHistory(ctx, filePath)
+	}()
 }

@@ -118,6 +118,15 @@ func filesToolbarTitle(m *filesModel) ui.Element {
 			if m.trashModeSig.Get() {
 				return "回收站"
 			}
+			switch m.sourceModeSig.Get() {
+			case "favorite":
+				return "收藏"
+			case "recent":
+				return "最近打开"
+			}
+			if m.searchActiveSig.Get() {
+				return "搜索"
+			}
 			return "文件"
 		}).Style(style.FontSize(theme.FontHeading), theme.EmphasisWeight(style.Bold), style.SingleLine(true))
 		ui.Text(func() string {
@@ -232,6 +241,8 @@ func (sh *Shell) filesBrowseToolbar(m *filesModel, svc app.FileService) {
 			})
 		})
 	})
+	filesToolbarDivider()
+	sh.filesSearchStrip(m, svc)
 }
 
 func (sh *Shell) filesTrashToolbar(m *filesModel) {
@@ -287,6 +298,8 @@ func (sh *Shell) fileBatchActions(m *filesModel, trash bool) {
 		components.DangerButton("彻底删除", func() { sh.fileRequestTrashDelete(m) }).Disabled(noSelection)
 	} else {
 		components.SoftButton("下载选中", func() { sh.fileRequestDownload(m, m.selectedEntries()) }).Disabled(noSelection)
+		components.SecondaryButton("收藏选中", func() { sh.fileSetFavorite(m, m.selectedEntries(), true) }).Disabled(noSelection)
+		components.SecondaryButton("取消收藏选中", func() { sh.fileSetFavorite(m, m.selectedEntries(), false) }).Disabled(noSelection)
 		components.SecondaryButton("复制到…", func() { sh.filePickDestination(m, "copy", m.selectedEntries()) }).Disabled(noSelection)
 		components.SecondaryButton("移动到…", func() { sh.filePickDestination(m, "move", m.selectedEntries()) }).Disabled(noSelection)
 		components.DangerButton("移入回收站", func() { sh.fileRequestTrash(m, m.selectedEntries()) }).Disabled(noSelection)

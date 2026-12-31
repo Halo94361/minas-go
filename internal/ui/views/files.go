@@ -20,15 +20,20 @@ type filesRootsResult struct {
 }
 
 type filesMainKey struct {
-	Path      string
-	OrderBy   string
-	Desc      bool
-	ShowDot   bool
-	Reload    int
-	Trash     bool
-	TrashTick int
-	TrashMode bool
-	HasRoots  bool
+	Path         string
+	OrderBy      string
+	Desc         bool
+	ShowDot      bool
+	Reload       int
+	Trash        bool
+	TrashTick    int
+	TrashMode    bool
+	HasRoots     bool
+	Source       string
+	SearchActive bool
+	Keyword      string
+	SearchType   string
+	ScopeCurrent bool
 }
 
 type filesMainResult struct {
@@ -41,6 +46,10 @@ type filesMainResult struct {
 	HasMore      bool
 	TotalSize    uint64
 	ErrText      string
+	Source       string
+	SearchActive bool
+	Keyword      string
+	SearchType   string
 }
 
 type filesMoreResult struct {
@@ -52,6 +61,13 @@ type filesMoreResult struct {
 	NextToken    string
 	HasMore      bool
 	ErrText      string
+	Source       string
+	SearchActive bool
+}
+
+type searchHistoryResult struct {
+	Keywords []string
+	ErrText  string
 }
 
 type filesDetailResult struct {
@@ -124,17 +140,23 @@ func (sh *Shell) files() {
 
 	mainAsync := ui.NewAsync(func() filesMainKey {
 		return filesMainKey{
-			Path:      m.pathSig.Get(),
-			OrderBy:   m.orderBySig.Get(),
-			Desc:      m.descSig.Get(),
-			ShowDot:   m.showDotSig.Get(),
-			Reload:    m.reloadTick.Get(),
-			Trash:     m.trashModeSig.Get(),
-			TrashTick: m.trashTick.Get(),
-			TrashMode: m.trashModeSig.Get(),
-			HasRoots:  m.rootsSig.Get().Ready,
+			Path:         m.pathSig.Get(),
+			OrderBy:      m.orderBySig.Get(),
+			Desc:         m.descSig.Get(),
+			ShowDot:      m.showDotSig.Get(),
+			Reload:       m.reloadTick.Get(),
+			Trash:        m.trashModeSig.Get(),
+			TrashTick:    m.trashTick.Get(),
+			TrashMode:    m.trashModeSig.Get(),
+			HasRoots:     m.rootsSig.Get().Ready,
+			Source:       m.sourceModeSig.Get(),
+			SearchActive: m.searchActiveSig.Get(),
+			Keyword:      m.searchApplied.Get(),
+			SearchType:   m.searchTypeSig.Get(),
+			ScopeCurrent: m.searchScopeCurSig.Get(),
 		}
 	}, func(ctx context.Context, key filesMainKey) (filesMainResult, error) {
+		base := filesMainResult{Path: key.Path, Source: key.Source, SearchActive: key.SearchActive, Keyword: key.Keyword, SearchType: key.SearchType}
 		if key.Trash {
 			if key.TrashTick == 0 {
 				return filesMainResult{Wait: true, Trash: true}, nil
@@ -148,6 +170,42 @@ func (sh *Shell) files() {
 				HasMore: page.HasMore, TotalSize: page.TotalSize,
 			}, nil
 		}
+		if key.Source == "recent" {
+			entries, err := svc.OpenHistory(ctx)
+			if err != nil {
+				base.ErrText = err.Error()
+				return base, nil
+			}
+			base.Entries = entries
+			base.TotalSize = uint64(len(entries))
+			return base, nil
+		}
+		if key.Source == "favorite" {
+			page, err := svc.Favorites(ctx, app.FileQuery{
+				OrderBy: key.OrderBy, Desc: key.Desc, PageSize: theme.FileListPageSize,
+			})
+			if err != nil {
+				base.ErrText = err.Error()
+				return base, nil
+			}
+			base.Entries, base.NextToken, base.HasMore, base.TotalSize = page.Entries, page.NextToken, page.HasMore, page.TotalSize
+			return base, nil
+		}
+		if key.SearchActive {
+			if key.ScopeCurrent && (key.Path == "" || !key.HasRoots) {
+				return filesMainResult{Wait: true}, nil
+			}
+			page, err := svc.Search(ctx, app.FileSearchQuery{
+				Type: key.SearchType, Keyword: key.Keyword, Parent: key.Path,
+				ScopeCurrent: key.ScopeCurrent, OrderBy: key.OrderBy, Desc: key.Desc, PageSize: theme.FileListPageSize,
+			})
+			if err != nil {
+				base.ErrText = err.Error()
+				return base, nil
+			}
+			base.Entries, base.NextToken, base.HasMore, base.TotalSize = page.Entries, page.NextToken, page.HasMore, page.TotalSize
+			return base, nil
+		}
 		if key.Path == "" || !key.HasRoots {
 			return filesMainResult{Wait: true}, nil
 		}
@@ -159,12 +217,11 @@ func (sh *Shell) files() {
 			PageSize:     theme.FileListPageSize,
 		})
 		if err != nil {
-			return filesMainResult{Path: key.Path, ErrText: err.Error()}, nil
+			base.ErrText = err.Error()
+			return base, nil
 		}
-		return filesMainResult{
-			Path: key.Path, Entries: page.Entries, NextToken: page.NextToken,
-			HasMore: page.HasMore, TotalSize: page.TotalSize,
-		}, nil
+		base.Entries, base.NextToken, base.HasMore, base.TotalSize = page.Entries, page.NextToken, page.HasMore, page.TotalSize
+		return base, nil
 	})
 	ui.WatchFunc(func() filesMainResult { return mainAsync.Get() }, func(res filesMainResult, _ filesMainResult) {
 		if res.Wait {
@@ -183,7 +240,9 @@ func (sh *Shell) files() {
 			m.trashMetaSig.Set(m.trashMet)
 			return
 		}
-		if m.trashModeSig.Peek() || res.Path != m.path {
+		if m.trashModeSig.Peek() || res.Path != m.path ||
+			res.Source != m.sourceModeSig.Peek() || res.SearchActive != m.searchActiveSig.Peek() ||
+			res.Keyword != m.searchApplied.Peek() || res.SearchType != m.searchTypeSig.Peek() {
 			return
 		}
 		m.entries = append([]app.FileEntry(nil), res.Entries...)
@@ -194,6 +253,26 @@ func (sh *Shell) files() {
 		}
 		m.metaSig.Set(m.meta)
 		sh.syncFileSelectionWithEntries(m)
+		if res.SearchActive && res.ErrText == "" {
+			m.searchHistoryTick.Update(func(n int) int { return n + 1 })
+		}
+	}, nil)
+
+	historyAsync := ui.NewAsync(m.searchHistoryTick.Get, func(ctx context.Context, tick int) (searchHistoryResult, error) {
+		if tick == 0 {
+			return searchHistoryResult{}, nil
+		}
+		keywords, err := svc.SearchHistory(ctx)
+		if err != nil {
+			return searchHistoryResult{ErrText: err.Error()}, nil
+		}
+		return searchHistoryResult{Keywords: keywords}, nil
+	})
+	ui.WatchFunc(func() searchHistoryResult { return historyAsync.Get() }, func(res searchHistoryResult, _ searchHistoryResult) {
+		if res.ErrText != "" {
+			return
+		}
+		m.searchHistorySig.Set(append([]string{}, res.Keywords...))
 	}, nil)
 
 	moreAsync := ui.NewAsync(func() fileMoreRequest { return m.moreReq.Get() }, func(ctx context.Context, req fileMoreRequest) (filesMoreResult, error) {
@@ -210,17 +289,30 @@ func (sh *Shell) files() {
 				NextToken: page.NextToken, HasMore: page.HasMore,
 			}, nil
 		}
-		page, err := svc.List(ctx, app.FileQuery{
+		out := filesMoreResult{Seq: req.Seq, Path: req.Path, Source: req.Source, SearchActive: req.SearchActive}
+		query := app.FileQuery{
 			Parent: req.Path, Token: req.Token, OrderBy: req.OrderBy, Desc: req.Desc,
 			ShowDotfiles: req.ShowDot, PageSize: theme.FileListPageSize,
-		})
-		if err != nil {
-			return filesMoreResult{Seq: req.Seq, Path: req.Path, ErrText: err.Error()}, nil
 		}
-		return filesMoreResult{
-			Seq: req.Seq, Path: req.Path, Entries: page.Entries,
-			NextToken: page.NextToken, HasMore: page.HasMore,
-		}, nil
+		var page app.FilePage
+		var err error
+		switch {
+		case req.Source == "favorite":
+			page, err = svc.Favorites(ctx, query)
+		case req.SearchActive:
+			page, err = svc.Search(ctx, app.FileSearchQuery{
+				Type: req.SearchType, Keyword: req.Keyword, Parent: req.Path,
+				ScopeCurrent: req.ScopeCurrent, Token: req.Token, OrderBy: req.OrderBy, Desc: req.Desc, PageSize: theme.FileListPageSize,
+			})
+		default:
+			page, err = svc.List(ctx, query)
+		}
+		if err != nil {
+			out.ErrText = err.Error()
+			return out, nil
+		}
+		out.Entries, out.NextToken, out.HasMore = page.Entries, page.NextToken, page.HasMore
+		return out, nil
 	})
 	ui.WatchFunc(func() filesMoreResult { return moreAsync.Get() }, func(res filesMoreResult, _ filesMoreResult) {
 		if res.Seq == 0 {
@@ -245,7 +337,8 @@ func (sh *Shell) files() {
 			m.trashMetaSig.Set(m.trashMet)
 			return
 		}
-		if m.trashModeSig.Peek() || res.Path != m.path {
+		if m.trashModeSig.Peek() || res.Path != m.path ||
+			res.Source != m.sourceModeSig.Peek() || res.SearchActive != m.searchActiveSig.Peek() {
 			return
 		}
 		if res.ErrText != "" {
