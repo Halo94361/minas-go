@@ -70,10 +70,10 @@ func (sh *Shell) toggleWallFullScreen(wp *wallPlayerModel) {
 func (sh *Shell) wallListPanelLayer(wp *wallPlayerModel) {
 	ui.Show(func() bool { return wp.listPanelOpenSig.Get() }, func() {
 		ui.Column().Style(
-			style.Position(style.Absolute), style.Left(theme.Space4), style.Bottom(theme.Space4),
+			style.Position(style.Absolute), style.Left(theme.Space4), style.Bottom(theme.VideoControlBarH+theme.Space3),
 			style.Width(420), style.Radius(theme.RadiusCard), style.Padding(theme.Space3), style.Gap(theme.Space2),
 			style.Background(style.RGB(24, 30, 44)), style.BorderWidth(theme.BorderWidthThin), style.BorderColor(style.RGB(62, 74, 98)),
-		).Children(func() {
+		).OnPointer(func(ui.PointerEvent) {}).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space3)).Children(func() {
 				ui.Text(func() string {
 					_ = wp.playlistVer.Get()

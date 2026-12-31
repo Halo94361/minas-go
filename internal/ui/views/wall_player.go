@@ -13,6 +13,11 @@ import (
 	"minas-go/internal/ui/theme"
 )
 
+const (
+	wallImmersiveTick       = 250 * time.Millisecond
+	wallImmersiveIdleMaxSec = 12 // 12 * 250ms = 3 秒无鼠标移动自动隐藏控制栏与指针
+)
+
 type wallPlayItem struct {
 	Name      string
 	Path      string
@@ -65,6 +70,9 @@ type wallPlayerModel struct {
 
 	listPanelOpenSig *ui.Signal[bool]
 	fullSig          *ui.Signal[bool]
+	chromeVisibleSig *ui.Signal[bool]
+	cursorHiddenSig  *ui.Signal[bool]
+	idleTicks        int
 	setFullScreenFn  func(bool)
 	isFullScreenFn   func() bool
 }
@@ -100,6 +108,8 @@ func newWallPlayerModel() *wallPlayerModel {
 
 		listPanelOpenSig: ui.NewSignal(false),
 		fullSig:          ui.NewSignal(false),
+		chromeVisibleSig: ui.NewSignal(true),
+		cursorHiddenSig:  ui.NewSignal(false),
 	}
 }
 
@@ -108,6 +118,63 @@ func (sh *Shell) ensureWallPlayer() *wallPlayerModel {
 		sh.wallPlayer = newWallPlayerModel()
 	}
 	return sh.wallPlayer
+}
+
+func (wp *wallPlayerModel) wakeWallChrome() {
+	wp.idleTicks = 0
+	wp.chromeVisibleSig.Set(true)
+	wp.cursorHiddenSig.Set(false)
+}
+
+func (sh *Shell) setupWallImmersive(wp *wallPlayerModel) {
+	ui.Watch(wp.fullSig.Get, func(full bool, _ bool) {
+		if full {
+			wp.subPanelOpenSig.Set(false)
+			wp.listPanelOpenSig.Set(false)
+		}
+		wp.wakeWallChrome()
+	})
+	ui.Watch(wp.openSig.Get, func(open bool, _ bool) {
+		if !open {
+			wp.idleTicks = 0
+			wp.chromeVisibleSig.Set(true)
+			wp.cursorHiddenSig.Set(false)
+		}
+	})
+
+	c := ui.Current()
+	alive := true
+	var cancelTimer func()
+	var tick func()
+	tick = func() {
+		if !alive {
+			return
+		}
+		if wp.openSig.Peek() {
+			if actual := wp.isFullScreenFn(); actual != wp.fullSig.Peek() {
+				wp.fullSig.Set(actual)
+			}
+			if wp.fullSig.Peek() && wp.chromeVisibleSig.Peek() {
+				if wp.subPanelOpenSig.Peek() || wp.listPanelOpenSig.Peek() {
+					wp.idleTicks = 0
+				} else {
+					wp.idleTicks++
+					if wp.idleTicks >= wallImmersiveIdleMaxSec {
+						wp.chromeVisibleSig.Set(false)
+						wp.cursorHiddenSig.Set(true)
+					}
+				}
+			}
+		}
+		cancelTimer = c.After(wallImmersiveTick, tick)
+	}
+	cancelTimer = c.After(wallImmersiveTick, tick)
+	ui.OnCleanup(func() {
+		alive = false
+		if cancelTimer != nil {
+			cancelTimer()
+		}
+	})
 }
 
 func (sh *Shell) wallPlayerLayer() {
@@ -169,13 +236,26 @@ func (sh *Shell) wallPlayerLayer() {
 	})
 
 	sh.setupWallPlayerWatchers(wp)
+	sh.setupWallImmersive(wp)
 
 	ui.DialogBase(wp.openSig, func(backdrop, panel ui.Element) {
 		pal := sh.viewerPalette()
 		backdrop.Style(style.Background(func() style.Color { return pal().Backdrop }))
-		panel.Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(style.RGB(14, 18, 28)), components.ViewerDialogMotionStyle())
+		panel.Style(
+			style.Width(style.Fill), style.Height(style.Fill), style.Background(style.RGB(14, 18, 28)),
+			components.ViewerDialogMotionStyle(),
+			style.Cursor(func() style.CursorShape {
+				if wp.cursorHiddenSig.Get() {
+					return style.CursorNone
+				}
+				return 0
+			}),
+		).OnPointerMove(func(_, _ float32) {
+			wp.wakeWallChrome()
+		})
 
 		panel.OverlayShortcut(0, ui.KeyEscape, func() {
+			wp.wakeWallChrome()
 			switch {
 			case wp.subPanelOpenSig.Peek():
 				wp.subPanelOpenSig.Set(false)
@@ -187,67 +267,34 @@ func (sh *Shell) wallPlayerLayer() {
 				wp.openSig.Set(false)
 			}
 		}).
-			OverlayShortcut(0, ui.KeyF11, func() { sh.toggleWallFullScreen(wp) }).
+			OverlayShortcut(0, ui.KeyF11, func() { wp.wakeWallChrome(); sh.toggleWallFullScreen(wp) }).
 			OverlayShortcut(0, ui.KeySpace, func() {
-				p := wp.playerSig.Peek()
-				if p == nil {
-					return
-				}
-				if p.IsPlaying() {
-					p.Pause()
-				} else {
-					if p.Ended() {
-						p.Seek(0)
-					}
-					p.Play()
-				}
+				wp.wakeWallChrome()
+				wallPlayerTogglePlay(wp)
 			}).
-			OverlayShortcut(0, ui.KeyLeft, func() { wallPlayerSeekBy(wp, -10*time.Second) }).
-			OverlayShortcut(0, ui.KeyRight, func() { wallPlayerSeekBy(wp, 10*time.Second) })
+			OverlayShortcut(0, ui.KeyLeft, func() { wp.wakeWallChrome(); wallPlayerSeekBy(wp, -10*time.Second) }).
+			OverlayShortcut(0, ui.KeyRight, func() { wp.wakeWallChrome(); wallPlayerSeekBy(wp, 10*time.Second) })
 
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
-			ui.Row().Style(
-				style.Width(style.Fill), style.Height(theme.VideoControlBarH+theme.Space2),
-				style.Padding(0, theme.Space4), style.Align(style.Center), style.Gap(theme.Space3),
-			).Children(func() {
-				ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space1)).Children(func() {
-					ui.Text(func() string { return wp.itemSig.Get().Name }).Style(
-						style.FontSize(theme.FontSubtitle), theme.EmphasisWeight(style.Bold),
-						style.TextColor(style.RGB(245, 247, 250)), style.SingleLine(true),
-					)
-					ui.Text(func() string {
-						it := wp.itemSig.Get()
-						_ = wp.playlistVer.Get()
-						total := it.Total
-						if len(wp.playlist) > 0 {
-							total = len(wp.playlist)
-						}
-						if total > 1 {
-							return "本机 Media Foundation 解码 · 播放列表第 " + formatInt(it.Index+1) + " / " + formatInt(total) + " 项 · F11 全屏"
-						}
-						return "本机 Media Foundation 解码 · 空格播放/暂停 · ← → 快退快进 · F11 全屏"
-					}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.RGB(170, 180, 200)), style.SingleLine(true))
-				})
-				components.SecondaryButtonDynamic(func() string {
-					if wp.fullSig.Get() {
-						return "退出全屏"
-					}
-					return "全屏"
-				}, func() { sh.toggleWallFullScreen(wp) })
-				components.SecondaryButton("外部播放", func() {
-					it := wp.itemSig.Peek()
-					if it.Path != "" && sh.fileService != nil {
-						closePlayer()
-						sh.fileOpenExternal(app.FileEntry{Name: it.Name, Path: it.Path, Category: "video"})
-					}
-				})
-				components.SoftButton("关闭", func() { wp.openSig.Set(false) })
+			ui.Show(func() bool { return !wp.fullSig.Get() }, func() {
+				sh.wallPlayerTopBar(wp, false)
 			})
 
-			ui.Box().Style(
+			// 视频区域：非全屏占上下栏之间，全屏铺满整列，控制栏以绝对定位叠在画面上不挤压画面。
+			videoArea := ui.Box().Style(
 				style.Width(style.Fill), style.Grow(1), style.MinHeight(0),
 				style.Background(style.RGB(8, 10, 16)), style.Overflow(style.Clip),
-			).Children(func() {
+			)
+			videoArea.OnPointer(func(ev ui.PointerEvent) {
+				if ev.Kind != ui.PointerPress || ev.Button != 0 {
+					return
+				}
+				wp.wakeWallChrome()
+				if ev.Clicks == 2 {
+					sh.toggleWallFullScreen(wp)
+				}
+				wallPlayerTogglePlay(wp)
+			}).Children(func() {
 				ui.Box().Style(
 					style.Position(style.Absolute), style.Left(0), style.Top(0), style.Right(0), style.Bottom(0),
 					style.Align(style.Center), style.Justify(style.Center),
@@ -273,16 +320,101 @@ func (sh *Shell) wallPlayerLayer() {
 				sh.wallSubtitleOverlay(wp)
 				sh.wallSubPanelLayer(wp)
 				sh.wallListPanelLayer(wp)
+
+				ui.Show(func() bool { return wp.fullSig.Get() && wp.chromeVisibleSig.Get() }, func() {
+					sh.wallPlayerTopBar(wp, true)
+				})
+				ui.Show(func() bool { return wp.fullSig.Get() && wp.chromeVisibleSig.Get() }, func() {
+					sh.wallPlayerControls(wp, true)
+				})
 			})
 
-			sh.wallPlayerControls(wp)
+			ui.Show(func() bool { return !wp.fullSig.Get() }, func() {
+				sh.wallPlayerControls(wp, false)
+			})
 		})
+	})
+}
+
+func wallPlayerTogglePlay(wp *wallPlayerModel) {
+	p := wp.playerSig.Peek()
+	if p == nil {
+		return
+	}
+	if p.IsPlaying() {
+		p.Pause()
+		return
+	}
+	if p.Ended() {
+		p.Seek(0)
+	}
+	p.Play()
+}
+
+func (sh *Shell) wallPlayerTopBar(wp *wallPlayerModel, floating bool) {
+	rowStyle := []style.Attr{
+		style.Width(style.Fill), style.Height(theme.VideoControlBarH + theme.Space2),
+		style.Padding(0, theme.Space4), style.Align(style.Center), style.Gap(theme.Space3),
+	}
+	if floating {
+		rowStyle = append(rowStyle,
+			style.Position(style.Absolute), style.Left(0), style.Top(0),
+			style.Background(style.RGBA(14, 18, 28, 0.88)),
+		)
+	} else {
+		rowStyle = append(rowStyle, style.Background(style.RGB(14, 18, 28)))
+	}
+	ui.Row().Style(rowStyle...).OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress {
+			wp.wakeWallChrome()
+		}
+	}).Children(func() {
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space1)).Children(func() {
+			ui.Text(func() string { return wp.itemSig.Get().Name }).Style(
+				style.FontSize(theme.FontSubtitle), theme.EmphasisWeight(style.Bold),
+				style.TextColor(style.RGB(245, 247, 250)), style.SingleLine(true),
+			)
+			ui.Text(func() string {
+				it := wp.itemSig.Get()
+				_ = wp.playlistVer.Get()
+				total := it.Total
+				if len(wp.playlist) > 0 {
+					total = len(wp.playlist)
+				}
+				if total > 1 {
+					return "本机 Media Foundation 解码 · 播放列表第 " + formatInt(it.Index+1) + " / " + formatInt(total) + " 项 · F11 全屏"
+				}
+				return "本机 Media Foundation 解码 · 左键画面暂停/播放 · 双击全屏 · F11 全屏"
+			}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.RGB(170, 180, 200)), style.SingleLine(true))
+		})
+		components.SecondaryButtonDynamic(func() string {
+			if wp.fullSig.Get() {
+				return "退出全屏"
+			}
+			return "全屏"
+		}, func() { sh.toggleWallFullScreen(wp) })
+		components.SecondaryButton("外部播放", func() {
+			it := wp.itemSig.Peek()
+			if it.Path != "" && sh.fileService != nil {
+				if wp.closePlayerFn != nil {
+					wp.closePlayerFn()
+				}
+				sh.fileOpenExternal(app.FileEntry{Name: it.Name, Path: it.Path, Category: "video"})
+			}
+		})
+		components.SoftButton("关闭", func() { wp.openSig.Set(false) })
 	})
 }
 
 func (sh *Shell) wallSubtitleOverlay(wp *wallPlayerModel) {
 	ui.Box().Style(
-		style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(theme.Space4),
+		style.Position(style.Absolute), style.Left(0), style.Right(0),
+		style.Dynamic(func() style.Attr {
+			if wp.fullSig.Get() && wp.chromeVisibleSig.Get() {
+				return style.Bottom(theme.VideoControlBarH + theme.Space3)
+			}
+			return style.Bottom(theme.Space6)
+		}),
 		style.Align(style.Center), style.Justify(style.Center), style.Padding(0, theme.Space6),
 	).Children(func() {
 		ui.Show(func() bool { return wp.subTextSig.Get() != "" }, func() {
@@ -339,31 +471,30 @@ func wallPlayerButton(label func() string, onClick func()) ui.Element {
 	})
 }
 
-func (sh *Shell) wallPlayerControls(wp *wallPlayerModel) {
-	ui.Row().Style(
+func (sh *Shell) wallPlayerControls(wp *wallPlayerModel, floating bool) {
+	rowStyle := []style.Attr{
 		style.Width(style.Fill), style.Height(theme.VideoControlBarH),
 		style.Padding(0, theme.Space4), style.Align(style.Center), style.Gap(theme.Space3),
-		style.Background(style.RGB(22, 28, 42)),
-	).Children(func() {
+	}
+	if floating {
+		rowStyle = append(rowStyle,
+			style.Position(style.Absolute), style.Left(0), style.Right(0), style.Bottom(0),
+			style.Background(style.RGBA(22, 28, 42, 0.88)),
+		)
+	} else {
+		rowStyle = append(rowStyle, style.Background(style.RGB(22, 28, 42)))
+	}
+	ui.Row().Style(rowStyle...).OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress {
+			wp.wakeWallChrome()
+		}
+	}).Children(func() {
 		wallPlayerButton(func() string {
 			if p := wp.playerSig.Get(); p != nil && p.IsPlaying() {
 				return "暂停"
 			}
 			return "播放"
-		}, func() {
-			p := wp.playerSig.Peek()
-			if p == nil {
-				return
-			}
-			if p.IsPlaying() {
-				p.Pause()
-			} else {
-				if p.Ended() {
-					p.Seek(0)
-				}
-				p.Play()
-			}
-		})
+		}, func() { wallPlayerTogglePlay(wp) })
 		wallPlayerButton(func() string { return "-10s" }, func() { wallPlayerSeekBy(wp, -10*time.Second) })
 		wallPlayerButton(func() string { return "+10s" }, func() { wallPlayerSeekBy(wp, 10*time.Second) })
 

@@ -299,10 +299,10 @@ func wallNextSubFontSize(cur float32) float32 {
 func (sh *Shell) wallSubPanelLayer(wp *wallPlayerModel) {
 	ui.Show(func() bool { return wp.subPanelOpenSig.Get() }, func() {
 		ui.Column().Style(
-			style.Position(style.Absolute), style.Right(theme.Space4), style.Bottom(theme.Space4),
+			style.Position(style.Absolute), style.Right(theme.Space4), style.Bottom(theme.VideoControlBarH+theme.Space3),
 			style.Width(480), style.Radius(theme.RadiusCard), style.Padding(theme.Space3), style.Gap(theme.Space2),
 			style.Background(style.RGB(24, 30, 44)), style.BorderWidth(theme.BorderWidthThin), style.BorderColor(style.RGB(62, 74, 98)),
-		).Children(func() {
+		).OnPointer(func(ui.PointerEvent) {}).Children(func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space3)).Children(func() {
 				ui.Text("字幕与在线搜索").Style(style.FontSize(theme.FontSubtitle), theme.EmphasisWeight(style.Bold), style.TextColor(style.RGB(240, 244, 252)), style.Grow(1))
 				wallPlayerButton(func() string { return "刷新列表" }, func() {
