@@ -44,6 +44,7 @@ type fakeFileBackend struct {
 	favActions     []favoriteAction
 	clearHistoryN  int
 	delOpenCalls   [][]string
+	systemOpened   []string
 }
 
 var testPNG = func() []byte {
@@ -231,6 +232,13 @@ func (f *fakeFileBackend) OriginalImage(ctx context.Context, filePath string, si
 
 func (f *fakeFileBackend) FileStreamURL(ctx context.Context, entry app.FileEntry) (string, error) {
 	return "http://127.0.0.1:1/stream/file.mp4", nil
+}
+
+func (f *fakeFileBackend) OpenWithSystemApp(ctx context.Context, entry app.FileEntry) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.systemOpened = append(f.systemOpened, entry.Path)
+	return nil
 }
 
 func (f *fakeFileBackend) OpenExternalFile(ctx context.Context, entry app.FileEntry) error {

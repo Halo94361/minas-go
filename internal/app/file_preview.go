@@ -70,6 +70,9 @@ func (s *Services) Preview(ctx context.Context, filePath string) (FilePreview, e
 		preview.Text = text
 		preview.Truncated = truncated
 		return preview, nil
+	case "document":
+		preview.Kind = "document"
+		return preview, nil
 	case "video", "audio":
 		preview.Kind = "media"
 		return preview, nil

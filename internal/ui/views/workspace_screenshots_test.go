@@ -138,6 +138,9 @@ func (m *workspaceShotMock) FileStreamURL(ctx context.Context, entry app.FileEnt
 func (m *workspaceShotMock) OpenExternalFile(ctx context.Context, entry app.FileEntry) error {
 	return m.files.OpenExternalFile(ctx, entry)
 }
+func (m *workspaceShotMock) OpenWithSystemApp(ctx context.Context, entry app.FileEntry) error {
+	return m.files.OpenWithSystemApp(ctx, entry)
+}
 
 func (m *workspaceShotMock) SubmitDownload(ctx context.Context, specs []app.FileDownloadSpec, dest string) (app.DownloadSubmitResult, error) {
 	return m.transfer.SubmitDownload(ctx, specs, dest)

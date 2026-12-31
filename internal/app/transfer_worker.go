@@ -6,10 +6,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"strings"
 	"time"
+
+	"github.com/zeebo/xxh3"
 
 	"minas-go/internal/nas"
 )
@@ -170,12 +173,19 @@ func (s *Services) executeUpload(ctx context.Context, task FileTransferTask) err
 		return fmt.Errorf("目标目录不在可访问的存储根目录内")
 	}
 	st := s.transferState()
-	start := time.Now()
-	lastTime := start
+	lastTime := time.Now()
 	lastBytes := int64(0)
 	tempPath := ""
+	// 与官方 upload.js 一致：暂停与普通失败保留远端临时文件供下次 HEAD 续传；取消任务才删除远端临时文件。
 	defer func() {
 		if tempPath == "" {
+			return
+		}
+		st.mu.Lock()
+		entry := st.findLocked(task.ID)
+		canceled := entry != nil && entry.task.State == TransferStateCanceled
+		st.mu.Unlock()
+		if !canceled {
 			return
 		}
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -185,6 +195,9 @@ func (s *Services) executeUpload(ctx context.Context, task FileTransferTask) err
 		})
 	}()
 	err = s.withWebDAV(ctx, func(client *nas.Client, creds nas.WebDAVCredentials) error {
+		if mkErr := s.ensureRemoteDirectory(ctx, client, creds, root.Path, task.DestDir); mkErr != nil {
+			return mkErr
+		}
 		targetName := task.Name
 		targetPath := joinDevicePath(task.DestDir, targetName)
 		exists, existErr := client.WebDAVPathExists(ctx, creds, targetPath)
@@ -218,21 +231,50 @@ func (s *Services) executeUpload(ctx context.Context, task FileTransferTask) err
 			return fmt.Errorf("创建上传临时目录失败: %w", mkErr)
 		}
 		tempPath = tempDir + "/.temptd_" + uploadTempHash(targetPath, info.ModTime().Unix(), info.Size())
-		if putErr := client.PutWebDAVFile(ctx, creds, tempPath, task.LocalPath, func(done, total int64) {
-			now := time.Now()
-			elapsed := now.Sub(lastTime).Seconds()
-			speed := 0.0
-			if elapsed > 0 && done >= lastBytes {
-				speed = float64(done-lastBytes) / elapsed
+
+		size := info.Size()
+		offset := int64(0)
+		remoteSize, found, headErr := client.WebDAVRemoteFileSize(ctx, creds, tempPath)
+		if headErr == nil && found {
+			if remoteSize < 0 || remoteSize > size {
+				_ = client.DeleteWebDAVPath(ctx, creds, tempPath)
+			} else {
+				offset = remoteSize
 			}
-			lastTime = now
-			lastBytes = done
-			st.updateProgress(task.ID, done, total, speed)
-		}); putErr != nil {
-			return fmt.Errorf("上传文件失败: %w", putErr)
 		}
-		if _, hashErr := client.GetFileXXHash(ctx, tempPath); hashErr != nil {
-			return fmt.Errorf("校验上传文件失败: %w", hashErr)
+		lastBytes = offset
+		st.updateProgress(task.ID, offset, size, 0)
+
+		if offset < size {
+			if putErr := client.PutWebDAVFileRange(ctx, creds, tempPath, task.LocalPath, offset, func(done, total int64) {
+				now := time.Now()
+				elapsed := now.Sub(lastTime).Seconds()
+				speed := 0.0
+				if elapsed > 0 && done >= lastBytes {
+					speed = float64(done-lastBytes) / elapsed
+				}
+				lastTime = now
+				lastBytes = done
+				st.updateProgress(task.ID, done, total, speed)
+			}); putErr != nil {
+				return fmt.Errorf("上传文件失败: %w", putErr)
+			}
+		}
+		// 官方仅在续传（offset>0）时做本地与设备 XXH3-64 哈希一致性比对；首传直接落盘。
+		if offset > 0 {
+			localHash, localErr := localXXH3Hex(task.LocalPath)
+			if localErr != nil {
+				return localErr
+			}
+			serverHash, hashErr := client.GetFileXXHash(ctx, tempPath)
+			if hashErr != nil {
+				return fmt.Errorf("校验上传文件失败: %w", hashErr)
+			}
+			if strings.TrimSpace(localHash) != strings.ToLower(strings.TrimSpace(serverHash)) {
+				_ = client.DeleteWebDAVPath(ctx, creds, tempPath)
+				tempPath = ""
+				return fmt.Errorf("上传校验不一致，已删除远端临时文件，重试将从头上传")
+			}
 		}
 		overwrite := task.Conflict == TransferConflictOverwrite
 		if moveErr := client.MoveWebDAVPath(ctx, creds, tempPath, targetPath, overwrite); moveErr != nil {
@@ -242,6 +284,42 @@ func (s *Services) executeUpload(ctx context.Context, task FileTransferTask) err
 		return nil
 	})
 	return err
+}
+
+func (s *Services) ensureRemoteDirectory(ctx context.Context, client *nas.Client, creds nas.WebDAVCredentials, rootPath, dir string) error {
+	cleanRoot := strings.TrimRight(path.Clean(rootPath), "/")
+	cleanDir := path.Clean(strings.TrimSpace(dir))
+	if cleanDir == cleanRoot {
+		return nil
+	}
+	if !strings.HasPrefix(cleanDir, cleanRoot+"/") {
+		return fmt.Errorf("目标目录超出存储根目录: %s", dir)
+	}
+	rel := strings.TrimPrefix(cleanDir, cleanRoot+"/")
+	current := cleanRoot
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			return fmt.Errorf("目标目录包含非法路径段: %s", dir)
+		}
+		current = current + "/" + seg
+		if err := client.MakeWebDAVCollection(ctx, creds, current); err != nil {
+			return fmt.Errorf("创建远端子目录失败: %w", err)
+		}
+	}
+	return nil
+}
+
+func localXXH3Hex(filePath string) (string, error) {
+	file, err := os.Open(filePath)
+	if err != nil {
+		return "", fmt.Errorf("读取本地文件计算哈希失败: %w", err)
+	}
+	defer file.Close()
+	h := xxh3.New()
+	if _, err := io.Copy(h, file); err != nil {
+		return "", fmt.Errorf("计算本地文件 XXH3-64 哈希失败: %w", err)
+	}
+	return fmt.Sprintf("%016x", h.Sum64()), nil
 }
 
 func findRootForPath(roots []FileRoot, target string) (FileRoot, bool) {

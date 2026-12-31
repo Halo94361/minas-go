@@ -153,6 +153,76 @@ func (c *Client) PutWebDAVFile(ctx context.Context, creds WebDAVCredentials, dev
 	return nil
 }
 
+// WebDAVRemoteFileSize 使用 HEAD 返回远端文件字节大小；不存在（404/410/451）时 found 为 false。
+func (c *Client) WebDAVRemoteFileSize(ctx context.Context, creds WebDAVCredentials, devicePath string) (size int64, found bool, err error) {
+	response, err := c.webdavWriteRequest(ctx, creds, http.MethodHead, devicePath, nil, -1, nil)
+	if err != nil {
+		return 0, false, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode >= 200 && response.StatusCode < 300 {
+		if response.ContentLength >= 0 {
+			return response.ContentLength, true, nil
+		}
+		return 0, true, nil
+	}
+	switch response.StatusCode {
+	case http.StatusNotFound, http.StatusGone, http.StatusUnavailableForLegalReasons:
+		return 0, false, nil
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	return 0, false, &HTTPError{StatusCode: response.StatusCode, Status: response.Status}
+}
+
+// PutWebDAVFileRange 从本地文件 offset 字节处续传上传至远端临时路径，带 Content-Range 头。
+// progress 回调的 done/total 以整个文件为基准（done 包含已上传的 offset 字节）。
+func (c *Client) PutWebDAVFileRange(ctx context.Context, creds WebDAVCredentials, devicePath, localPath string, offset int64, progress func(done, total int64)) error {
+	info, err := os.Stat(localPath)
+	if err != nil {
+		return fmt.Errorf("读取本地文件信息: %w", err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("上传源是目录: %s", localPath)
+	}
+	size := info.Size()
+	if offset < 0 || offset > size {
+		return fmt.Errorf("上传偏移超出文件范围: offset=%d size=%d", offset, size)
+	}
+	remaining := size - offset
+	if remaining == 0 {
+		return nil
+	}
+	file, err := os.Open(localPath)
+	if err != nil {
+		return fmt.Errorf("打开本地文件: %w", err)
+	}
+	defer file.Close()
+	if _, err := file.Seek(offset, io.SeekStart); err != nil {
+		return fmt.Errorf("定位本地文件偏移: %w", err)
+	}
+	body := &webdavProgressReader{reader: io.LimitReader(file, remaining), total: remaining, progress: func(done, _ int64) {
+		if progress != nil {
+			progress(offset+done, size)
+		}
+	}}
+	endByte := size - 1
+	headers := map[string]string{
+		"Content-Type":  "application/octet-stream",
+		"Content-Range": fmt.Sprintf("bytes %d-%d/%d", offset, endByte, size),
+		"X-OC-Mtime":    strconv.FormatInt(info.ModTime().UnixMilli(), 10),
+		"Last-Modified": info.ModTime().UTC().Format(http.TimeFormat),
+	}
+	response, err := c.webdavWriteRequest(ctx, creds, http.MethodPut, devicePath, body, remaining, headers)
+	if err != nil {
+		return err
+	}
+	if !webdavStatusAccepted(response.StatusCode, http.StatusOK, http.StatusCreated, http.StatusAccepted, http.StatusNoContent, http.StatusPartialContent) {
+		return webdavResponseError(response, "PUT")
+	}
+	_ = response.Body.Close()
+	return nil
+}
+
 // MoveWebDAVPath 通过 MOVE 移动或重命名设备路径。
 func (c *Client) MoveWebDAVPath(ctx context.Context, creds WebDAVCredentials, srcDevicePath, dstDevicePath string, overwrite bool) error {
 	dstRequestPath := WebDAVRequestPath(dstDevicePath, creds.AliasRoot)

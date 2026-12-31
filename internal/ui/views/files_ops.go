@@ -99,6 +99,103 @@ func (sh *Shell) filePickUpload(m *filesModel, svc app.FileService) {
 	}()
 }
 
+func (sh *Shell) pickUploadFolder() (string, bool, error) {
+	if sh.uploadDirPicker != nil {
+		return sh.uploadDirPicker("选择要上传的文件夹")
+	}
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Title:       "选择要上传的文件夹",
+		ButtonLabel: "选择文件夹",
+		Directory:   true,
+	})
+	if err != nil {
+		return "", false, err
+	}
+	if len(paths) == 0 || strings.TrimSpace(paths[0]) == "" {
+		return "", false, nil
+	}
+	return strings.TrimSpace(paths[0]), true, nil
+}
+
+func (sh *Shell) fileCanUploadHere(m *filesModel) bool {
+	if sh.transferService == nil {
+		components.Toast("传输服务未初始化")
+		return false
+	}
+	if m.trashModeSig.Peek() {
+		components.Toast("回收站模式下不能上传文件，请先返回文件目录")
+		return false
+	}
+	if m.sourceModeSig.Peek() != "files" || m.searchActiveSig.Peek() {
+		components.Toast("请先切回「文件」目录视图并退出搜索后再上传")
+		return false
+	}
+	if strings.TrimSpace(m.path) == "" {
+		components.Toast("请先进入目标目录")
+		return false
+	}
+	return true
+}
+
+func (sh *Shell) filePickUploadFolder(m *filesModel) {
+	if !sh.fileCanUploadHere(m) {
+		return
+	}
+	c := ui.Current()
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				c.Post(func() { components.Toast(fmt.Sprintf("打开文件夹对话框失败: %v", r)) })
+			}
+		}()
+		dir, ok, err := sh.pickUploadFolder()
+		c.Post(func() {
+			if err != nil {
+				components.Toast("选择文件夹失败：" + err.Error())
+				return
+			}
+			if !ok || strings.TrimSpace(dir) == "" {
+				return
+			}
+			m.uploadPaths = []string{strings.TrimSpace(dir)}
+			m.uploadOpen.Set(true)
+		})
+	}()
+}
+
+func (sh *Shell) fileDropUpload(m *filesModel, paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	m.dropHoverSig.Set(false)
+	if !sh.fileCanUploadHere(m) {
+		return
+	}
+	m.uploadPaths = append([]string(nil), paths...)
+	m.uploadOpen.Set(true)
+}
+
+func (sh *Shell) fileOpenWithSystem(entry app.FileEntry) {
+	svc := sh.fileService
+	if svc == nil || strings.TrimSpace(entry.Path) == "" {
+		return
+	}
+	c := ui.Current()
+	components.Toast("正在准备本地副本并调用系统默认程序…")
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+		defer cancel()
+		err := svc.OpenWithSystemApp(ctx, entry)
+		c.Post(func() {
+			if err != nil {
+				components.Toast("打开文件失败：" + err.Error())
+				return
+			}
+			components.Toast("已调用系统默认程序打开")
+		})
+	}()
+}
+
 func (sh *Shell) fileSubmitUpload(m *filesModel, policy string) {
 	transfer := sh.transferService
 	paths := append([]string(nil), m.uploadPaths...)
@@ -118,7 +215,11 @@ func (sh *Shell) fileSubmitUpload(m *filesModel, policy string) {
 				components.Toast("加入上传队列失败：" + err.Error())
 				return
 			}
-			components.ToastAction(fmt.Sprintf("已开始上传 %d 个文件", len(tasks)), "查看任务", func() {
+			if len(tasks) == 0 {
+				components.Toast("没有需要上传的文件，空文件夹已在后台创建")
+				return
+			}
+			components.ToastAction(fmt.Sprintf("已加入 %d 个文件到上传队列", len(tasks)), "查看任务", func() {
 				sh.page.Set("tasks")
 			})
 		})
@@ -519,7 +620,7 @@ func (sh *Shell) filesDialogs(m *filesModel, svc app.FileService) {
 	ui.Dialog(m.uploadOpen, func(panel ui.Element) {
 		ui.Text("选择同名文件处理方式").Style(style.FontSize(theme.FontSubtitle), theme.EmphasisWeight(style.Bold))
 		ui.Text(func() string {
-			return fmt.Sprintf("已选择 %d 个本地文件，上传到当前目录。", len(m.uploadPaths))
+			return fmt.Sprintf("已选择 %d 个本地文件或文件夹，上传到当前目录（文件夹自动递归展开）。", len(m.uploadPaths))
 		}).
 			Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted))
 		ui.Row().Style(style.Width(style.Fill), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {

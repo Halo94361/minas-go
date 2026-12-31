@@ -482,70 +482,63 @@ func uniqueLocalDownloadPath(dir, name string, st *transferState) string {
 	})
 }
 
-// SubmitUpload 把本地文件加入上传队列。
+// SubmitUpload 把本地文件或文件夹递归展开后加入上传队列，保留文件夹内部目录结构。
 func (s *Services) SubmitUpload(ctx context.Context, localPaths []string, destDir, conflict string) ([]FileTransferTask, error) {
-	if len(localPaths) == 0 {
-		return nil, wrapAppError(fmt.Errorf("未选择上传文件"), "TRANSFER_EMPTY", "未选择要上传的文件")
-	}
 	dest, err := s.ensureUnderRoots(ctx, destDir)
+	if err != nil {
+		return nil, err
+	}
+	plan, err := planLocalUploads(localPaths, dest)
 	if err != nil {
 		return nil, err
 	}
 	conflict = normalizeConflict(conflict)
 	st := s.transferState()
 	now := st.now()
-	type pendingUpload struct {
-		task       FileTransferTask
-		localPath  string
-		size       int64
-		localMtime int64
-	}
-	var pending []pendingUpload
-	for _, raw := range localPaths {
-		localPath, absErr := filepath.Abs(strings.TrimSpace(raw))
-		if absErr != nil {
-			return nil, wrapAppError(absErr, "TRANSFER_SOURCE", "读取本地文件路径失败")
-		}
-		info, statErr := os.Stat(localPath)
-		if statErr != nil {
-			return nil, wrapAppError(statErr, "TRANSFER_SOURCE", "读取本地文件失败")
-		}
-		if info.IsDir() {
-			return nil, wrapAppError(fmt.Errorf("暂不支持上传文件夹"), "TRANSFER_SOURCE", "当前版本仅支持上传文件")
-		}
-		pending = append(pending, pendingUpload{
-			localPath:  localPath,
-			size:       info.Size(),
-			localMtime: info.ModTime().Unix(),
-			task: FileTransferTask{
-				Kind:       TransferKindUpload,
-				Name:       filepath.Base(localPath),
-				SourcePath: localPath,
-				LocalPath:  localPath,
-				DestDir:    dest,
-				Conflict:   conflict,
-				TotalBytes: info.Size(),
-			},
-		})
-	}
 	st.mu.Lock()
-	var created []FileTransferTask
-	for _, item := range pending {
-		task := item.task
-		task.ID = st.newIDLocked(now)
-		task.State = TransferStatePending
-		task.CreatedAt = now
-		task.UpdatedAt = now
-		st.appendLocked(task)
+	created := make([]FileTransferTask, 0, len(plan.files))
+	for _, item := range plan.files {
+		task := FileTransferTask{
+			ID:         st.newIDLocked(now),
+			Kind:       TransferKindUpload,
+			Name:       item.name,
+			SourcePath: item.localPath,
+			LocalPath:  item.localPath,
+			DestDir:    item.destDir,
+			Conflict:   conflict,
+			TotalBytes: item.size,
+			State:      TransferStatePending,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		}
+		st.insertEntryLocked(task)
 		created = append(created, task)
 	}
+	st.persistLocked()
 	listeners := st.notifyLocked()
 	st.mu.Unlock()
 	st.emit(listeners)
 	for _, task := range created {
 		go s.runTransferTask(task.ID)
 	}
+	if len(plan.dirs) > 0 {
+		go s.ensureUploadDirectories(plan.dirs)
+	}
 	return created, nil
+}
+
+func (s *Services) ensureUploadDirectories(dirs []string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancel()
+	_ = s.withWebDAV(ctx, func(client *nas.Client, creds nas.WebDAVCredentials) error {
+		for _, dir := range dirs {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			_ = client.MakeWebDAVCollection(ctx, creds, dir)
+		}
+		return nil
+	})
 }
 
 func normalizeConflict(conflict string) string {
@@ -588,7 +581,7 @@ func (s *Services) PauseTransfer(id string) error {
 	return nil
 }
 
-// ResumeTransfer 继续已暂停的传输任务；下载从 .part 续传，上传重新发起 PUT。
+// ResumeTransfer 继续已暂停的传输任务；下载从 .part 续传，上传按远端临时文件 HEAD 大小续传。
 func (s *Services) ResumeTransfer(ctx context.Context, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -608,9 +601,7 @@ func (s *Services) ResumeTransfer(ctx context.Context, id string) error {
 	entry.task.ErrorText = ""
 	entry.task.BytesPerSecond = 0
 	entry.task.UpdatedAt = st.now()
-	if entry.task.Kind == TransferKindUpload {
-		entry.task.DoneBytes = 0
-	} else {
+	if entry.task.Kind != TransferKindUpload {
 		syncDownloadPartProgress(&entry.task)
 	}
 	st.persistLocked()
@@ -714,9 +705,7 @@ func (s *Services) RetryTransfer(ctx context.Context, id string) error {
 	entry.task.ErrorText = ""
 	entry.task.BytesPerSecond = 0
 	entry.task.UpdatedAt = st.now()
-	if entry.task.Kind == TransferKindUpload {
-		entry.task.DoneBytes = 0
-	} else {
+	if entry.task.Kind != TransferKindUpload {
 		syncDownloadPartProgress(&entry.task)
 	}
 	st.persistLocked()

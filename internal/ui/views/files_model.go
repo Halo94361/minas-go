@@ -159,6 +159,7 @@ type filesModel struct {
 	dirPickTick    *ui.Signal[int]
 
 	downloadPicking *ui.Signal[bool]
+	dropHoverSig    *ui.Signal[bool]
 	nextMoreSeq     int64
 }
 
@@ -226,6 +227,7 @@ func newFilesModel() *filesModel {
 		dirPickMeta:          ui.NewSignal(fileListMeta{}),
 		dirPickTick:          ui.NewSignal(0),
 		downloadPicking:      ui.NewSignal(false),
+		dropHoverSig:         ui.NewSignal(false),
 	}
 	return m
 }

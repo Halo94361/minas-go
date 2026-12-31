@@ -104,6 +104,7 @@ type FileService interface {
 	OriginalImage(ctx context.Context, filePath string, sizeBytes uint64) ([]byte, error)
 	FileStreamURL(ctx context.Context, entry FileEntry) (string, error)
 	OpenExternalFile(ctx context.Context, entry FileEntry) error
+	OpenWithSystemApp(ctx context.Context, entry FileEntry) error
 }
 
 // List 读取指定目录的一页文件列表。

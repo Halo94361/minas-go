@@ -30,6 +30,10 @@ type Services struct {
 	video     *videoStreamState
 	file      *fileServiceState
 	transfer  *transferState
+
+	// systemFileOpener 与 filePreviewDownloader 为测试可注入点；为 nil 时使用系统默认实现。
+	systemFileOpener      func(localPath string) error
+	filePreviewDownloader func(ctx context.Context, devicePath, destPath string, size int64) error
 }
 
 // New 使用便携数据目录创建服务集合。

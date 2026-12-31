@@ -202,7 +202,8 @@ func (sh *Shell) filesBrowseToolbar(m *filesModel, svc app.FileService) {
 		})
 		components.GridCell(components.GridPlace{ColStart: 10, ColSpan: 3, RowStart: 1, RowSpan: 1}, func() {
 			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.End), style.Gap(theme.Space2), style.Wrap(true)).Children(func() {
-				components.SoftButton("上传", func() { sh.filePickUpload(m, svc) })
+				components.SoftButton("上传", func() { sh.filePickUpload(m, svc) }).Tooltip("选择本地文件上传")
+				components.SecondaryButton("上传文件夹", func() { sh.filePickUploadFolder(m) }).Tooltip("递归上传整个文件夹到当前目录，也可直接拖拽文件或文件夹到列表")
 				components.SecondaryButton("新建文件夹", func() { sh.filePromptNewFolder(m) })
 			})
 		})

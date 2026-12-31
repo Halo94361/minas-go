@@ -110,7 +110,7 @@ func (sh *Shell) filesPreviewBox(m *filesModel) {
 	})
 	ui.Show(func() bool {
 		p := m.previewSig.Get()
-		return !p.Loading && (p.Kind == "media" || p.Kind == "unsupported" || p.Kind == "folder")
+		return !p.Loading && (p.Kind == "media" || p.Kind == "document" || p.Kind == "unsupported" || p.Kind == "folder")
 	}, func() {
 		ui.Box().Style(
 			style.Width(style.Fill), style.Height(theme.FilePreviewHeight),
@@ -120,11 +120,13 @@ func (sh *Shell) filesPreviewBox(m *filesModel) {
 			ui.Text(func() string {
 				switch m.previewSig.Get().Kind {
 				case "media":
-					return "媒体文件，可通过外部播放器在线播放"
+					return "媒体文件，可外部在线播放或用系统默认程序打开"
+				case "document":
+					return "文档文件，可用系统默认程序打开查看"
 				case "folder":
 					return "文件夹"
 				default:
-					return "该类型暂不支持内联预览"
+					return "该类型暂不支持内联预览，可用系统默认程序打开"
 				}
 			}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.TextAlign(style.Center))
 		})
@@ -207,6 +209,20 @@ func filesDetailActions(sh *Shell, m *filesModel) {
 					components.SecondaryButton("外部播放", func() {
 						if entry := m.detailSig.Peek().Entry; entry.Path != "" {
 							sh.fileOpenExternal(entry)
+						}
+					})
+				})
+				ui.Show(func() bool {
+					switch m.detailSig.Get().Entry.Category {
+					case "document", "audio", "other", "archive":
+						return true
+					default:
+						return false
+					}
+				}, func() {
+					components.SecondaryButton("用系统程序打开", func() {
+						if entry := m.detailSig.Peek().Entry; entry.Path != "" {
+							sh.fileOpenWithSystem(entry)
 						}
 					})
 				})

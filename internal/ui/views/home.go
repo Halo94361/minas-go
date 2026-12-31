@@ -34,6 +34,7 @@ type Shell struct {
 	fileService       app.FileService
 	transferService   app.TransferService
 	downloadDirPicker func(title, initialDir string) (string, bool, error)
+	uploadDirPicker   func(title string) (string, bool, error)
 	appearanceService app.AppearanceService
 	appearance        *ui.Signal[app.AppearanceSettings]
 	page              *ui.Signal[string]

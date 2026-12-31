@@ -454,7 +454,9 @@ func (sh *Shell) files() {
 		style.MinHeight(0),
 		style.MinWidth(0),
 		style.Overflow(style.Clip),
-	).Children(func() {
+	).OnFileDrop(func(paths []string) { sh.fileDropUpload(m, paths) }).OnFileDragOver(func(over bool) {
+		m.dropHoverSig.Set(over)
+	}).Children(func() {
 		ui.Show(func() bool { return !m.rootsSig.Get().Ready }, func() {
 			ui.Show(func() bool { return m.rootsSig.Get().ErrText != "" }, func() {
 				errText := m.rootsSig.Peek().ErrText
@@ -477,6 +479,15 @@ func (sh *Shell) files() {
 					return components.GridPlace{ColStart: 1, ColSpan: span, RowStart: 2, RowSpan: 1}
 				}, func() {
 					components.Panel(func() {
+						ui.Show(m.dropHoverSig.Get, func() {
+							ui.Box().Style(
+								style.Width(style.Fill), style.NoShrink(true),
+								style.Padding(theme.Space2, theme.Space3),
+								style.Radius(theme.RadiusSmall), style.Background(theme.AccentPillBg),
+							).Children(func() {
+								ui.Text("松开鼠标上传文件到当前目录").Style(style.FontSize(theme.FontLabel), style.TextColor(theme.AccentPillText))
+							})
+						})
 						ui.Show(func() bool { return m.trashModeSig.Get() || !m.viewGridSig.Get() }, func() {
 							filesListHeaderRow(m)
 						})
