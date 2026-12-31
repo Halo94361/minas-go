@@ -81,9 +81,10 @@ func matchPluginKind(entry PluginAppEntry, kind string) bool {
 
 // PluginBridgeRequest 是从页面 shim 发到本地代理的桥接请求。
 type PluginBridgeRequest struct {
-	Source string         `json:"-"` // 根据 Referer 路径推导的页面来源，供来源白名单校验
-	Method string         `json:"method"`
-	Params map[string]any `json:"params"`
+	Source  string         `json:"-"`                 // 根据 Referer 路径推导的页面来源，供来源白名单校验
+	Channel string         `json:"channel,omitempty"` // hs（hs_callHandler 回调）或 micro/message（宿主异步推送）
+	Method  string         `json:"method"`
+	Params  map[string]any `json:"params"`
 }
 
 type pluginTokenSource struct {
@@ -290,7 +291,7 @@ func (p *PluginProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 		}
-		p.writeResponse(w, resp)
+		p.writeResponse(w, r, resp)
 		return
 	}
 	http.Error(w, "设备鉴权失败", http.StatusBadGateway)
@@ -342,7 +343,7 @@ func (p *PluginProxy) forward(ctx context.Context, httpClient *http.Client, in *
 	return httpClient.Do(req)
 }
 
-func (p *PluginProxy) writeResponse(w http.ResponseWriter, resp *http.Response) {
+func (p *PluginProxy) writeResponse(w http.ResponseWriter, r *http.Request, resp *http.Response) {
 	defer resp.Body.Close()
 	contentType := resp.Header.Get("Content-Type")
 	isHTML := strings.Contains(strings.ToLower(contentType), "text/html")
@@ -360,7 +361,12 @@ func (p *PluginProxy) writeResponse(w http.ResponseWriter, resp *http.Response) 
 			http.Error(w, "读取页面内容失败: "+err.Error(), http.StatusBadGateway)
 			return
 		}
-		html := injectPluginShim(string(data), p.prefix+"/__minas/shim.js")
+		sourceKind := pluginSourceFromPath(r.URL.Path)
+		scriptSrc := p.prefix + "/__minas/shim.js"
+		if sourceKind != "" {
+			scriptSrc += "?kind=" + sourceKind
+		}
+		html := injectPluginShim(string(data), scriptSrc)
 		w.Header().Set("Content-Length", strconv.Itoa(len(html)))
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.WriteString(w, html)
@@ -379,7 +385,9 @@ func (p *PluginProxy) serveShim(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	shim := fmt.Sprintf(pluginShimTemplate, strconv.Quote(p.prefix), strconv.Quote(token), strconv.Quote(p.prefix+"/__minas/bridge"))
+	kind := r.URL.Query().Get("kind")
+	isPlugin := kind == PluginKindXunlei || kind == PluginKindBaiduPan
+	shim := fmt.Sprintf(pluginShimTemplate, strconv.Quote(p.prefix), strconv.Quote(token), strconv.Quote(p.prefix+"/__minas/bridge"), isPlugin, strconv.Quote(kind))
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = io.WriteString(w, shim)

@@ -74,6 +74,12 @@ func (sh *Shell) handleWebHostEvent(ev app.WebHostEvent) {
 		components.ToastAction(summary, "查看任务", func() {
 			sh.page.Set("tasks")
 		})
+	case "openTaskList":
+		sh.page.Set("tasks")
+	case "xunleiAuthorize":
+		sh.openOAuthModal(app.WebPageKindXunlei, sh.pluginMainNavGuard(ui.Current()))
+	case "baiduAuthorize":
+		sh.openOAuthModal(app.WebPageKindBaiduPan, sh.pluginMainNavGuard(ui.Current()))
 	case "goback":
 		target := sh.returnPage
 		if target == "" || target == "wall" {

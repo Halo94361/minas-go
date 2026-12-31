@@ -129,3 +129,57 @@ func TestWebHostBridgeActionsAndSourceWhitelist(t *testing.T) {
 		t.Fatalf("untrusted source download must be rejected: %v", err)
 	}
 }
+
+func TestWebHostPluginSpecificCommandsAndWhitelist(t *testing.T) {
+	svc := &Services{}
+	var events []WebHostEvent
+	unsub := svc.SubscribeWebHostEvents(func(ev WebHostEvent) { events = append(events, ev) })
+	defer unsub()
+	ctx := context.Background()
+
+	res, err := svc.handlePluginBridge(ctx, nas.PluginBridgeRequest{
+		Source: nas.PluginKindXunlei, Method: "getPcInfo", Channel: "micro", Params: map[string]any{"cmd": "getPcInfo"},
+	})
+	if err != nil || res.(map[string]any)["cmd"] != "getPcInfo" || res.(map[string]any)["data"] == nil {
+		t.Fatalf("getPcInfo response = %v err=%v", res, err)
+	}
+
+	// 非迅雷来源请求迅雷授权拒绝，正确来源触发事件且回 silent ACK。
+	if _, err := svc.handlePluginBridge(ctx, nas.PluginBridgeRequest{Source: nas.PluginKindWall, Method: "xunleiAuthorize"}); err == nil {
+		t.Fatal("xunleiAuthorize from wall must be rejected")
+	}
+	res, err = svc.handlePluginBridge(ctx, nas.PluginBridgeRequest{Source: nas.PluginKindXunlei, Method: "xunleiAuthorize", Channel: "micro", Params: map[string]any{"cmd": "xunleiAuthorize"}})
+	if err != nil || res.(map[string]any)["silent"] != true || events[len(events)-1].Type != "xunleiAuthorize" {
+		t.Fatalf("xunleiAuthorize bridge = %v err=%v", res, err)
+	}
+
+	if _, err := svc.handlePluginBridge(ctx, nas.PluginBridgeRequest{Source: nas.PluginKindXunlei, Method: "unbind"}); err == nil {
+		t.Fatal("unbind (baiduAuthorize) from xunlei must be rejected")
+	}
+	if _, err := svc.handlePluginBridge(ctx, nas.PluginBridgeRequest{Source: nas.PluginKindBaiduPan, Method: "unbind"}); err != nil {
+		t.Fatalf("unbind from baidupan should emit baiduAuthorize: %v", err)
+	}
+	if events[len(events)-1].Type != "baiduAuthorize" {
+		t.Fatalf("expected baiduAuthorize event, got %+v", events[len(events)-1])
+	}
+
+	// spath 下载字段兼容。
+	svc.webHost().downloadFn = func(ctx context.Context, specs []FileDownloadSpec) (DownloadSubmitResult, error) {
+		return DownloadSubmitResult{Tasks: make([]FileTransferTask, len(specs))}, nil
+	}
+	if _, err := svc.handlePluginBridge(ctx, nas.PluginBridgeRequest{
+		Source: nas.PluginKindXunlei, Method: "download", Params: map[string]any{"cmd": "download", "spath": []any{"/home/u1/pool0/data/f1.iso"}},
+	}); err != nil {
+		t.Fatalf("download via spath failed: %v", err)
+	}
+	_, err = svc.handlePluginBridge(ctx, nas.PluginBridgeRequest{Source: nas.PluginKindWall, Method: "openTaskList", Params: map[string]any{"cmd": "openTaskList"}})
+	if err != nil || events[len(events)-1].Type != "openTaskList" || events[len(events)-1].Type == "" {
+		t.Fatalf("openTaskList event missing: %v", err)
+	}
+
+	// getDeviceStatus 在正常状态下 data.code 为 0。
+	res, err = svc.handlePluginBridge(ctx, nas.PluginBridgeRequest{Source: nas.PluginKindXunlei, Method: "getDeviceStatus"})
+	if err != nil || res.(map[string]any)["data"].(map[string]any)["code"] != 0 {
+		t.Fatalf("getDeviceStatus response = %v err=%v", res, err)
+	}
+}

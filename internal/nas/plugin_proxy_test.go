@@ -102,7 +102,7 @@ func TestPluginProxyAuthRefreshShimAndIsolation(t *testing.T) {
 		t.Fatalf("page status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
-	shimTag := `<script src="/p_test123/__minas/shim.js"></script>`
+	shimTag := `<script src="/p_test123/__minas/shim.js?kind=wall"></script>`
 	idxJS := strings.Index(body, "js-bridge.js")
 	idxShim := strings.Index(body, shimTag)
 	idxEnd := strings.LastIndex(body, "</html>")
@@ -142,12 +142,17 @@ func TestPluginProxyAuthRefreshShimAndIsolation(t *testing.T) {
 		t.Fatalf("JS asset corrupted: status=%d body=%q", jsRec.Code, jsRec.Body.String())
 	}
 
-	// shim 本身内容与桥接来源推导。
+	// shim 本身内容与桥接来源推导；插件页 shim 开启 microApp 桥接，影视墙保持 false。
 	shimRec := httptest.NewRecorder()
-	proxy.ServeHTTP(shimRec, httptest.NewRequest(http.MethodGet, prefix+"/__minas/shim.js", nil))
+	proxy.ServeHTTP(shimRec, httptest.NewRequest(http.MethodGet, prefix+"/__minas/shim.js?kind=wall", nil))
 	shimBody := shimRec.Body.String()
-	if !strings.Contains(shimBody, "window.hs_callHandler") || !strings.Contains(shimBody, `"/p_test123/__minas/bridge"`) || !strings.Contains(shimBody, `var PREFIX = "/p_test123"`) {
-		t.Fatalf("shim content missing markers: %s", shimBody)
+	if !strings.Contains(shimBody, "window.hs_callHandler") || !strings.Contains(shimBody, `"/p_test123/__minas/bridge"`) || !strings.Contains(shimBody, `var PREFIX = "/p_test123"`) || !strings.Contains(shimBody, `var IS_PLUGIN = false`) {
+		t.Fatalf("wall shim content missing markers: %s", shimBody)
+	}
+	pluginShimRec := httptest.NewRecorder()
+	proxy.ServeHTTP(pluginShimRec, httptest.NewRequest(http.MethodGet, prefix+"/__minas/shim.js?kind=xunlei", nil))
+	if !strings.Contains(pluginShimRec.Body.String(), `var IS_PLUGIN = true`) || !strings.Contains(pluginShimRec.Body.String(), `window.microApp`) {
+		t.Fatal("plugin shim should enable microApp bridge")
 	}
 
 	bridgeBody := `{"method":"openvideo","params":{"index":2}}`

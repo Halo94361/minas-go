@@ -83,6 +83,11 @@ type Shell struct {
 	pluginKindSig  *ui.Signal[string]
 	wallPlayer     *wallPlayerModel
 	returnPage     string
+
+	oauthOpenSig   *ui.Signal[bool]
+	oauthKindSig   *ui.Signal[string]
+	oauthWeb       *embeddedWebState
+	pluginsInfoSig *ui.Signal[[]app.WebPluginInfo]
 }
 
 // NewShell 创建页面集合。
@@ -109,6 +114,8 @@ func NewShell(service app.DashboardService, appearanceServices ...app.Appearance
 		powerActionBusy:   ui.NewSignal(false),
 		pluginKindSig:     ui.NewSignal("xunlei"),
 		returnPage:        "overview",
+		oauthOpenSig:      ui.NewSignal(false),
+		oauthKindSig:      ui.NewSignal("xunlei"),
 	}
 	if albumService, ok := service.(app.AlbumService); ok {
 		sh.albumService = albumService
@@ -335,7 +342,9 @@ func (sh *Shell) Home() {
 								ui.Show(func() bool { return sh.page.Get() == "files" }, sh.files, func() {
 									ui.Show(func() bool { return sh.page.Get() == "wall" }, sh.wall, func() {
 										ui.Show(func() bool { return sh.page.Get() == "tasks" }, sh.tasks, func() {
-											ui.Show(func() bool { return sh.page.Get() == "settings" }, sh.settings, sh.placeholder)
+											ui.Show(func() bool { return sh.page.Get() == "plugins" }, sh.plugins, func() {
+												ui.Show(func() bool { return sh.page.Get() == "settings" }, sh.settings, sh.placeholder)
+											})
 										})
 									})
 								})
@@ -349,6 +358,7 @@ func (sh *Shell) Home() {
 		sh.viewerLayer()
 		sh.fileImageViewerLayer()
 		sh.wallPlayerLayer()
+		sh.oauthLayer()
 		ui.AlertDialog(sh.quitConfirmOpen, "有任务正在传输", func() string {
 			return fmt.Sprintf("当前有 %d 个上传或下载任务正在进行。退出前会暂停这些任务并保留进度，下次启动后可继续。", sh.quitPendingCount.Get())
 		}, ui.AlertButton{Label: "继续运行", OnClick: func() { sh.quitConfirmOpen.Set(false) }},

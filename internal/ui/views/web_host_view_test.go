@@ -28,6 +28,12 @@ func newFakeWebViewHandle() *fakeWebViewHandle {
 }
 
 func (h *fakeWebViewHandle) NativeView() ui.NativeWebView { return h.tw }
+
+func (h *fakeWebViewHandle) handleCountLoaded() int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.loaded)
+}
 func (h *fakeWebViewHandle) LoadURL(url string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -52,12 +58,13 @@ func (h *fakeWebViewHandle) Close() {
 }
 
 type fakeWebHostService struct {
-	mu        sync.Mutex
-	calls     []string
-	urls      map[string]string
-	err       error
-	blockCh   chan struct{}
-	listeners []func(app.WebHostEvent)
+	mu         sync.Mutex
+	calls      []string
+	urls       map[string]string
+	err        error
+	blockCh    chan struct{}
+	listeners  []func(app.WebHostEvent)
+	pluginList []app.WebPluginInfo
 }
 
 func (f *fakeWebHostService) WebPageURL(ctx context.Context, kind string) (string, error) {
@@ -84,7 +91,7 @@ func (f *fakeWebHostService) WebPageURL(ctx context.Context, kind string) (strin
 }
 
 func (f *fakeWebHostService) WebPlugins(ctx context.Context) ([]app.WebPluginInfo, error) {
-	return nil, nil
+	return f.pluginList, nil
 }
 func (f *fakeWebHostService) SubscribeWebHostEvents(fn func(app.WebHostEvent)) func() {
 	f.mu.Lock()

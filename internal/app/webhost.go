@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"minas-go/internal/nas"
 )
@@ -184,6 +185,12 @@ func pluginBridgeAction(method, cmd string) string {
 		return "goback"
 	case method == "openvideo" || cmd == "openvideo":
 		return "openvideo"
+	case method == "openTaskList" || cmd == "openTaskList":
+		return "openTaskList"
+	case method == "xunleiAuthorize" || cmd == "xunleiAuthorize":
+		return "xunleiAuthorize"
+	case method == "openBaiduOauth" || cmd == "openBaiduOauth" || method == "baiduAuthorize" || cmd == "baiduAuthorize" || method == "unbind" || cmd == "unbind":
+		return "baiduAuthorize"
 	default:
 		return ""
 	}
@@ -195,8 +202,12 @@ func pluginSourceAllowedForAction(source, action string) bool {
 		return source == nas.PluginKindWall
 	case "download":
 		return source == nas.PluginKindWall || source == nas.PluginKindXunlei || source == nas.PluginKindBaiduPan
-	case "goback":
+	case "goback", "openTaskList":
 		return validWebKind(source)
+	case "xunleiAuthorize":
+		return source == nas.PluginKindXunlei
+	case "baiduAuthorize":
+		return source == nas.PluginKindBaiduPan
 	default:
 		return false
 	}
@@ -227,27 +238,38 @@ func (s *Services) handlePluginBridge(ctx context.Context, req nas.PluginBridgeR
 				return nil, wrapAppError(fmt.Errorf("mediaPath 为空"), "WEB_BRIDGE", "缺少要定位的媒体目录")
 			}
 			st.emit(WebHostEvent{Type: "openMediaDir", Source: req.Source, MediaPath: mediaPath})
-			return map[string]any{"code": 0, "cmd": "openMediaDir"}, nil
+			return map[string]any{"code": 0, "silent": true}, nil
 		case "download":
 			return s.bridgeDownload(ctx, st, req.Source, params)
 		case "goback":
 			st.emit(WebHostEvent{Type: "goback", Source: req.Source})
-			return map[string]any{"code": 0, "cmd": "goback"}, nil
+			return map[string]any{"code": 0, "silent": true}, nil
+		case "openTaskList":
+			st.emit(WebHostEvent{Type: "openTaskList", Source: req.Source})
+			return map[string]any{"code": 0, "silent": true}, nil
+		case "xunleiAuthorize":
+			st.emit(WebHostEvent{Type: "xunleiAuthorize", Source: req.Source})
+			return map[string]any{"code": 0, "silent": true}, nil
+		case "baiduAuthorize":
+			st.emit(WebHostEvent{Type: "baiduAuthorize", Source: req.Source})
+			return map[string]any{"code": 0, "silent": true}, nil
 		}
 	}
 
 	switch method {
-	case "normal_getDeviceInfo":
+	case "getPcInfo":
+		return map[string]any{"code": 0, "cmd": "getPcInfo", "data": map[string]any{"deviceType": "pc", "APPVersion": "1.0.0", "appVersion": "1.0.0", "channel": "stable"}}, nil
+	case "normal_getDeviceInfo", "getDeviceInfo":
 		info, err := s.pluginDeviceInfo(ctx, st)
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"code": 0, "cmd": "getDeviceInfo", "deviceInfo": info}, nil
 	case "normal_getAppInfo":
-		return map[string]any{"code": 0, "cmd": "getPcInfo", "data": map[string]any{"deviceType": "pc", "appVersion": "1.0.0"}}, nil
-	case "normal_getAccountInfo":
+		return map[string]any{"code": 0, "cmd": "getPcInfo", "data": map[string]any{"deviceType": "pc", "appVersion": "1.0.0", "APPVersion": "1.0.0", "channel": "stable"}}, nil
+	case "normal_getAccountInfo", "getUserInfo":
 		return map[string]any{"code": 0, "cmd": "getUserInfo", "userInfo": []any{}}, nil
-	case "IPC_getWebDavInfo":
+	case "IPC_getWebDavInfo", "getWebDavInfo":
 		info, err := s.pluginWebDAVInfo(ctx, st)
 		if err != nil {
 			return nil, err
@@ -255,6 +277,16 @@ func (s *Services) handlePluginBridge(ctx context.Context, req nas.PluginBridgeR
 		return map[string]any{"code": 0, "cmd": "getWebDavInfo", "webDav": info}, nil
 	case "normal_check_error":
 		return map[string]any{"code": 0, "cmd": "getDeviceStatus", "data": map[string]any{"code": 0}}, nil
+	case "getDeviceStatus":
+		snap := s.systemState().snapshot()
+		code, msg := 0, ""
+		if !snap.Available || !snap.CanWrite {
+			code, msg = 3, snap.Label
+			if snap.Code == DeviceCodeOff || snap.Code == DeviceCodeShuttingDown {
+				code = 1
+			}
+		}
+		return map[string]any{"code": 0, "cmd": "getDeviceStatus", "data": map[string]any{"code": code, "msg": msg}}, nil
 	case "videoWall_getUserList":
 		return map[string]any{"code": 0, "cmd": "getUserList", "data": map[string]any{"list": []any{}}}, nil
 	case "getCapabilities":
@@ -311,6 +343,7 @@ func (s *Services) pluginDeviceInfo(ctx context.Context, st *webHostState) (map[
 		"cgiPort":     "443",
 		"deviceIp":    client.Host(),
 		"webdavPort":  strconv.Itoa(client.WebDAVPort()),
+		"clawPort":    0,
 		"deviceToken": "",
 		"cgiToken":    cgiToken,
 	}, nil
@@ -399,11 +432,14 @@ func (s *Services) bridgeOpenVideo(ctx context.Context, st *webHostState, source
 		Type: "openvideo", Source: source, MediaPath: item.Path, Name: name,
 		StreamURL: streamURL, Index: index, Total: len(videos),
 	})
-	return map[string]any{"code": 0, "cmd": "openvideo"}, nil
+	return map[string]any{"code": 0, "cmd": "openvideo", "timestamp": time.Now().UnixMilli()}, nil
 }
 
 func (s *Services) bridgeDownload(ctx context.Context, st *webHostState, source string, params map[string]any) (any, error) {
 	rawList, ok := params["pathList"].([]any)
+	if !ok {
+		rawList, ok = params["spath"].([]any)
+	}
 	if !ok {
 		rawList, _ = params["paths"].([]any)
 	}
@@ -437,7 +473,7 @@ func (s *Services) bridgeDownload(ctx context.Context, st *webHostState, source 
 		return nil, err
 	}
 	st.emit(WebHostEvent{Type: "download", Source: source, Summary: res})
-	return map[string]any{"code": 0, "cmd": "download", "data": map[string]any{"count": len(res.Tasks)}}, nil
+	return map[string]any{"code": 0, "cmd": "download", "timestamp": time.Now().UnixMilli(), "data": map[string]any{"count": len(res.Tasks)}}, nil
 }
 
 func paramFloat(v any) float64 {

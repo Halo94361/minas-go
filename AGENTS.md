@@ -10,7 +10,7 @@
 - 模块路径：`minas-go`。创建 `go.mod` 后，包引用使用 `minas-go/internal/...` 的完整路径。
 - 本机环境：Windows，Git Bash，Go 1.27.5，Git 身份已配置。
 - 项目级技能：`.agents/skills/mygo-*` 提供 MyGo 用法、组件、桌面、Web、插件、动效与绘制指引。
-- 当前阶段：M1 概览、M2 相册、M3 文件与传输（含 P1 的搜索/历史、收藏、最近打开、上传 Content-Range 续传、文件夹与拖拽上传、文档/音频系统程序打开）与 M4 任务与系统（设备任务控制/历史清理、相册下载入队统一队列、任务角标/合并通知/退出确认、设备忙状态拦截与写禁用、电源控制与轮询）均已完成代码与 mock 验证，写接口与电源实机效果待用户手动验证；下一阶段 M5 影视墙与插件（通用 Web 宿主与本地代理、影视墙独立侧边栏入口与播放桥接、迅雷与百度网盘插件），衔接说明见 `docs/开发计划.md`。
+- 当前阶段：M1 概览、M2 相册、M3 文件与传输（含 P1）、M4 任务与系统与 M5 影视墙与插件（内嵌 Web 宿主、本地反向代理、影视墙入口与 `openvideo` 本机播放桥接、迅雷/百度网盘插件与 OAuth 拦截回传）均已完成代码与 mock 验证；真实 WebView2 窗口渲染/播放/授权以及此前设备写接口与 `nas_power` 取值待用户真机验收；下一阶段 M6 视频播放（字幕加载与回退、设备转码回退、播放列表连续切换、最近观看上报）。
 - 界面导航固定为七个入口：概览、相册、文件、影视墙、任务、插件、设置。影视墙页面由设备提供并通过 Web 视图加载，播放走本地媒体流代理与本机原生播放器；插件页只管理迅雷与百度网盘两个插件，应用中心、插件市场与摄像头入口不纳入当前版本。
 
 `README.md` 保存项目简介、mock 界面预览截图、主要功能、运行环境、依赖准备、编译构建、首次配置运行、测试与许可证说明以及进度表。修改界面布局或功能后同步检查 README 对应章节与截图是否过时；`docs/screenshots/` 下的 10 张截图由 `internal/ui/views/readme_screenshots_test.go`（概览、相册、查看器、设置 6 张）与 `internal/ui/views/workspace_screenshots_test.go`（文件列表、文件详情、本机任务、设备任务历史 4 张）中的合成 mock 数据生成（界面测试与截图统一使用 mock 后端，不连接真实设备；测试默认跳过，PowerShell 设置 `$env:MINAS_SCREENSHOT_DIR = "docs/screenshots"` 后执行 `go test ./internal/ui/views -run 'TestGenerate(Readme|Workspace)Screenshots' -count=1 -v` 重新生成全部，或只运行 `TestGenerateWorkspaceScreenshots` 只更新文件与任务 4 张，相对路径按仓库根目录解析，本地 `fonts/` 有 MiSans 时中文显示最佳）。截图与文档一律使用合成数据，不截真实照片流；截图保存前把测试指针移到无悬停卡片/行位置并推进帧，避免 tooltip 与悬停高亮进入成品图。
@@ -106,8 +106,9 @@ cmd/minas-go  ->  internal/ui  ->  internal/app  ->  internal/nas
 - 设备页面地址通过 `plugincenter/get_app_list` 获取：影视墙取「影视」条目（资源路径 `/plugin/<uid>/mediacenter/...`），插件页取迅雷与百度网盘条目（`/plugin/<uid>/<key>/...`）。设备返回地址中的 `localhost` 替换为设备局域网地址。
 - 设备页面通过 `internal/nas` 的本地反向代理访问，代理在 `127.0.0.1` 随机端口监听并使用随机路径前缀。
 - 访问设备页面时终结 mTLS，调用 `plugincenter/get_access_token` 获取 `data.data.token`，向 `/plugin/*`、`/mediacenter/*` 与 `/cgi-bin/*` 注入 `Authorization` 与 `Cookie: token=<token>`。遇到 401 或 403 时刷新令牌并重试一次。
-- 代理向页面注入 shim，影视墙页面实测桥接入口为 `window.hs_callHandler`（`__MICRO_APP_ENVIRONMENT__` 环境走 `window.microApp`），方法与参数结构见 `docs/影视墙页面说明.md`；插件页面的授权与跳转命令按页面来源校验后再处理。
-- 迅雷 OAuth 授权链接中的 `redirect_uri` 为 `http://xiaomi.station.local`。代理拦截该地址的回调请求，取出 `code`，通过事件通知 UI 与插件页面，并返回关闭提示页。
+- 代理向页面注入 shim（`</html>` 前、设备 `js-bridge.js` 之后；HTML 请求 `<script src="<prefix>/__minas/shim.js?kind=...">`）：影视墙 `IS_PLUGIN=false` 只用 `window.hs_callHandler` 回调 JSON 字符串且不定义 `window.microApp`；插件页 `IS_PLUGIN=true` 额外提供 `microApp` 数据通道（`dispatch`/`addDataListener`）与 `postMessage` 监听桥接，非 `hs` 通道经 `window.__minasPush` 回传（`payload.silent==true` 时跳过 ACK 推送）。桥接走本地 `POST <prefix>/__minas/bridge`，代理从 Referer 推导 Source，`app.handlePluginBridge` 按来源白名单分发；桥接事件经 `WebHostService.SubscribeWebHostEvents` → `c.Post` → `Shell.handleWebHostEvent` 在主线程驱动页面跳转与播放器。
+- 迅雷 OAuth：官方授权 URL 由 `app.BuildXunleiOAuthURL(state)` 生成（`redirect_uri=http://xiaomi.station.local`），在独立模态 OAuth WebView 中打开；用 `Page().OnWillNavigate` 拦截回调、经 `app.ParseXunleiOAuthCallback` 取 `code` 并 `PreventDefault`，**必须**用 `c.After(50ms, ...)` 延迟到导航回调栈外再销毁 OAuth WebView 并经 `__minasPush` 回传 `{cmd:"xunleiAuthorize", xunleiAuthorizeCode}`（禁止在 `OnWillNavigate` 回调内直接 `Destroy` 自身 WebView，避免 WebView2 重入死锁）。百度 OAuth 由 `app.BuildBaiduOAuthURL()` 生成（`redirect_uri=http://HSTest`），`ParseBaiduOAuthCallback` 提取 fragment/query 中原始大小写 `access_token`，再经 `BaiduURLWithToken` 把 `token`/`t` 查询参数拼到 hash 前重载插件页。主插件 WebView 的内联回调 URL 由同一 `pluginMainNavGuard` 拦截。
+- 内嵌 WebView 内存策略（用户明确要求）：启动时不创建任何 WebView、不预拉任何页面；进入影视墙/插件才创建并加载，离开页面或切换插件类型立即 `stopEmbeddedWeb`（关闭 handle、注销 `OnWillNavigate`、递增代次丢弃未完成的异步 URL 结果），绝不后台驻留。页面只通过 `ui.WebView` 挂载到主窗口，`Shell.SetWindow(window)` 在 `ui.Run` 创建窗口后注入；`sh.webViewFactory` / `webViewHandle` 支持测试注入（fake handle 返回 `ui.TestWebView`），`ui.NewTester` 测试中绝不调用 `Window.NewWebView` 真实创建 WebView2。
 - 影视墙页面的 `openvideo` 指令包含播放列表与当前索引；客户端把视频路径注册到本地 `MediaProxy`（WebDAV Range 流），使用本机原生播放器播放并由 PC 端 Media Foundation 与 DXVA 硬件解码。播放优先级为本机原生解码与本机字幕解析优先，本机不支持的格式回退到设备内部转码与设备字幕接口，外部播放器作为手动备选。播放列表切换、字幕与最近观看上报在 M6 接入。
 - 插件页只包含迅雷与百度网盘；应用中心、插件市场、插件安装卸载管理与摄像头入口不纳入当前版本。
 - 迅雷、百度网盘的第三方 OAuth 跳转由插件页面发起，客户端负责回调地址拦截与授权结果回传。

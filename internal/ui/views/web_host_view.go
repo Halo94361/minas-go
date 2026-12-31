@@ -146,6 +146,36 @@ func (sh *Shell) startEmbeddedLoad(st *embeddedWebState, kind string, onNavigate
 	}()
 }
 
+// startDirectURLLoad 直接加载外部 URL（用于 OAuth 授权弹窗，不走本地设备反向代理），必须在主线程调用。
+func (sh *Shell) startDirectURLLoad(st *embeddedWebState, targetURL string, onNavigate func(url string) bool) {
+	st.mounted = true
+	st.gen++
+	sh.teardownEmbeddedHandle(st)
+	st.loadingSig.Set(true)
+	st.errSig.Set("")
+
+	handle, err := sh.makeWebView()
+	if err != nil {
+		st.loadingSig.Set(false)
+		st.errSig.Set("创建内嵌浏览器失败：" + err.Error())
+		return
+	}
+	if onNavigate != nil {
+		st.offNav = handle.OnWillNavigate(func(e *mygo.NavigateEvent) {
+			if !onNavigate(e.URL) {
+				e.PreventDefault()
+			}
+		})
+	}
+	st.handle = handle
+	st.handleSig.Set(handle)
+	st.urlSig.Set(targetURL)
+	st.loadingSig.Set(false)
+	if loadErr := handle.LoadURL(targetURL); loadErr != nil {
+		st.errSig.Set("加载授权页面失败：" + loadErr.Error())
+	}
+}
+
 func (sh *Shell) teardownEmbeddedHandle(st *embeddedWebState) {
 	st.offNav = nil
 	if st.handle != nil {
