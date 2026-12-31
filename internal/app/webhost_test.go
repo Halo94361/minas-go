@@ -183,3 +183,45 @@ func TestWebHostPluginSpecificCommandsAndWhitelist(t *testing.T) {
 		t.Fatalf("getDeviceStatus response = %v err=%v", res, err)
 	}
 }
+
+func TestWebHostVideoWallPlayVideoRealMethodName(t *testing.T) {
+	svc := &Services{}
+	st := svc.webHost()
+	st.streamURLFn = func(ctx context.Context, item webVideoItem) (string, error) {
+		return "http://127.0.0.1:19999/stream/clip", nil
+	}
+	var events []WebHostEvent
+	unsub := svc.SubscribeWebHostEvents(func(ev WebHostEvent) { events = append(events, ev) })
+	defer unsub()
+
+	// 设备影视页模块 54542 实测调用：methodName 为 "videoWall_playVideo"，params 只有 videoList/index/last_click_time，无 cmd。
+	res, err := svc.handlePluginBridge(context.Background(), nas.PluginBridgeRequest{
+		Source: nas.PluginKindWall,
+		Method: "videoWall_playVideo",
+		Params: map[string]any{
+			"videoList": []any{
+				map[string]any{"path": "/home/u1/pool0/data/ep1.mkv", "total_time": 2540},
+				map[string]any{"path": "/home/u1/pool0/data/ep2.mkv", "total_time": 2580},
+			},
+			"index":           0,
+			"last_click_time": 1700000000000,
+		},
+	})
+	if err != nil {
+		t.Fatalf("videoWall_playVideo bridge err = %v", err)
+	}
+	m := res.(map[string]any)
+	if m["code"] != 0 || m["cmd"] != "openvideo" {
+		t.Fatalf("videoWall_playVideo response = %v, want code 0 and cmd openvideo", m)
+	}
+	if len(events) != 1 || events[0].Type != "openvideo" || events[0].MediaPath != "/home/u1/pool0/data/ep1.mkv" || events[0].StreamURL == "" {
+		t.Fatalf("expected openvideo event from videoWall_playVideo, got %+v", events)
+	}
+
+	capRes, err := svc.handlePluginBridge(context.Background(), nas.PluginBridgeRequest{
+		Source: nas.PluginKindWall, Method: "getAbilityStatus", Params: map[string]any{"meta": 1},
+	})
+	if err != nil || capRes.(map[string]any)["capability"] == nil {
+		t.Fatalf("getAbilityStatus capability missing: %v err=%v", capRes, err)
+	}
+}

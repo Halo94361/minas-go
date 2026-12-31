@@ -226,7 +226,7 @@ func pluginBridgeAction(method, cmd string) string {
 		return "download"
 	case method == "normal_goback" || method == "goback" || cmd == "goback":
 		return "goback"
-	case method == "openvideo" || cmd == "openvideo":
+	case method == "openvideo" || method == "videoWall_playVideo" || cmd == "openvideo":
 		return "openvideo"
 	case method == "openTaskList" || cmd == "openTaskList":
 		return "openTaskList"
@@ -332,7 +332,7 @@ func (s *Services) handlePluginBridge(ctx context.Context, req nas.PluginBridgeR
 		return map[string]any{"code": 0, "cmd": "getDeviceStatus", "data": map[string]any{"code": code, "msg": msg}}, nil
 	case "videoWall_getUserList":
 		return map[string]any{"code": 0, "cmd": "getUserList", "data": map[string]any{"list": []any{}}}, nil
-	case "getCapabilities":
+	case "getCapabilities", "getAbilityStatus":
 		return pluginCapabilitiesPayload(), nil
 	default:
 		if cmd == "getCapabilities" {
@@ -437,10 +437,14 @@ func (s *Services) bridgeOpenVideo(ctx context.Context, st *webHostState, source
 		if p == "" {
 			continue
 		}
+		mtimeRaw := ""
+		if m["mtime"] != nil {
+			mtimeRaw = fmt.Sprint(m["mtime"])
+		}
 		videos = append(videos, webVideoItem{
 			Name:     paramString(m, "name"),
 			Path:     p,
-			MtimeRaw: fmt.Sprint(m["mtime"]),
+			MtimeRaw: mtimeRaw,
 			Size:     uint64(paramFloat(m["size"])),
 		})
 	}
