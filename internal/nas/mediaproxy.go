@@ -27,6 +27,7 @@ type MediaResolveFunc func(id string) (devicePath string, ok bool)
 type MediaProxy struct {
 	openFn    MediaOpenStreamFunc
 	resolveFn MediaResolveFunc
+	seqOpen   *sequentialStreamOpener
 
 	mu       sync.Mutex
 	listener net.Listener
@@ -35,8 +36,10 @@ type MediaProxy struct {
 }
 
 // NewMediaProxy 创建本地流代理实例，首次调用 StreamURL 或 Start 时才监听端口。
+// 内部对顺序 Range 请求复用上游 WebDAV 长流，避免碎小 Range 请求周转拖慢高码率播放。
 func NewMediaProxy(openFn MediaOpenStreamFunc, resolveFn MediaResolveFunc) *MediaProxy {
-	return &MediaProxy{openFn: openFn, resolveFn: resolveFn}
+	seq := newSequentialStreamOpener(openFn)
+	return &MediaProxy{openFn: seq.Open, resolveFn: resolveFn, seqOpen: seq}
 }
 
 // Start 启动本地回环 HTTP 服务，重复调用幂等。
@@ -96,6 +99,9 @@ func (p *MediaProxy) Close() error {
 	p.listener = nil
 	p.token = ""
 	p.mu.Unlock()
+	if p.seqOpen != nil {
+		_ = p.seqOpen.Close()
+	}
 	if srv == nil {
 		return nil
 	}
@@ -152,13 +158,18 @@ func (p *MediaProxy) handle(w http.ResponseWriter, r *http.Request) {
 		acceptRanges = "bytes"
 	}
 	w.Header().Set("Accept-Ranges", acceptRanges)
-	w.Header().Set("Cache-Control", "no-store")
+	if lm := header.Get("Last-Modified"); lm != "" {
+		w.Header().Set("Last-Modified", lm)
+	}
+	if etag := header.Get("ETag"); etag != "" {
+		w.Header().Set("ETag", etag)
+	}
 	w.WriteHeader(status)
 
 	if r.Method == http.MethodHead {
 		return
 	}
-	buf := make([]byte, 64*1024)
+	buf := make([]byte, 128*1024)
 	_, _ = io.CopyBuffer(w, rc, buf)
 }
 
