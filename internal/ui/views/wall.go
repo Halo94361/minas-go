@@ -55,11 +55,7 @@ func (sh *Shell) handleWebHostEvent(ev app.WebHostEvent) {
 			components.Toast("未能创建本地视频流，请重试播放")
 			return
 		}
-		wp := sh.ensureWallPlayer()
-		wp.itemSig.Set(wallPlayItem{
-			Name: ev.Name, Path: ev.MediaPath, StreamURL: ev.StreamURL, Index: ev.Index, Total: ev.Total,
-		})
-		wp.openSig.Set(true)
+		sh.applyWallOpenVideoEvent(ev)
 	case "openMediaDir":
 		cleaned := path.Clean(ev.MediaPath)
 		if cleaned == "" || cleaned == "." || cleaned == "/" {
