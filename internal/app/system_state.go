@@ -294,6 +294,11 @@ func (st *deviceSystemState) runPoller(ctx context.Context, interval time.Durati
 	}
 }
 
+// SubscribeSystemStatus 订阅设备状态快照推送；首个订阅者启动后台轮询，全部取消后停止轮询。
+func (s *Services) SubscribeSystemStatus(fn func(DeviceSystemStatus)) func() {
+	return s.systemState().subscribe(fn)
+}
+
 // SystemStatus 返回当前缓存的设备状态快照（不发起网络请求）。
 func (s *Services) SystemStatus(ctx context.Context) (DeviceSystemStatus, error) {
 	return s.systemState().snapshot(), nil
