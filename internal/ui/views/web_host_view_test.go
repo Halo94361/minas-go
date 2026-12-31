@@ -278,3 +278,68 @@ func TestEmbeddedWebKindSwitchAndNavigationGuard(t *testing.T) {
 		t.Fatal("local plugin navigation should be allowed")
 	}
 }
+
+func TestZoomDiffersAndResizeNudge(t *testing.T) {
+	if zoomDiffers(0.8, 0.8005) || zoomDiffers(1.0, 1.0) {
+		t.Fatal("nearly identical zoom should be treated as unchanged")
+	}
+	if !zoomDiffers(0.8, 0.85) {
+		t.Fatal("0.8 -> 0.85 should differ")
+	}
+}
+
+func TestStepZoomAndWindowResizeTriggerLayoutRefresh(t *testing.T) {
+	wh := &fakeWebHostService{}
+	shell := NewShell(struct {
+		app.DashboardService
+		app.WebHostService
+	}{&fakeDashboardService{}, wh})
+	handles := []*fakeWebViewHandle{}
+	shell.webViewFactory = func() (webViewHandle, error) {
+		h := newFakeWebViewHandle()
+		handles = append(handles, h)
+		return h, nil
+	}
+	tt := ui.NewTester(shell.Home, 1585, 1067)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("影视墙"); err != nil {
+		t.Fatal(err)
+	}
+	waitCondition(t, tt, func() bool { return len(handles) == 1 && handles[0].lastZoom() == 0.8 }, 200*time.Millisecond, "wall loaded")
+	hasResizeScript := func(h *fakeWebViewHandle) bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		for _, js := range h.evalJS {
+			if strings.Contains(js, "dispatchEvent(new Event('resize'))") {
+				return true
+			}
+		}
+		return false
+	}
+	// 首次加载延迟布局补发完成后再清空基线。
+	tt.Advance(800 * time.Millisecond)
+	tt.Frame()
+	waitCondition(t, tt, func() bool { return hasResizeScript(handles[0]) }, 200*time.Millisecond, "initial load emits layout resize refresh script")
+
+	handles[0].mu.Lock()
+	handles[0].evalJS = nil
+	handles[0].mu.Unlock()
+
+	// 手动调整缩放后触发表格/滚动条 resize 重测。
+	if err := tt.Click("缩小"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(120 * time.Millisecond)
+	tt.Frame()
+	waitCondition(t, tt, func() bool { return hasResizeScript(handles[0]) }, 200*time.Millisecond, "manual zoom step triggers layout resize refresh")
+
+	// 主窗口尺寸变化防抖结束后再次刷新内嵌页面布局。
+	handles[0].mu.Lock()
+	handles[0].evalJS = nil
+	handles[0].mu.Unlock()
+	shell.handleMainWindowResize()
+	tt.Advance(220 * time.Millisecond)
+	tt.Frame()
+	waitCondition(t, tt, func() bool { return hasResizeScript(handles[0]) }, 200*time.Millisecond, "window resize debounce triggers layout refresh")
+}

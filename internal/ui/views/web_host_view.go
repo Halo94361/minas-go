@@ -32,7 +32,37 @@ type mygoWebHandle struct {
 
 func (h *mygoWebHandle) NativeView() ui.NativeWebView { return h.v }
 func (h *mygoWebHandle) LoadURL(url string) error     { return h.v.Page().LoadURL(url) }
-func (h *mygoWebHandle) SetZoomFactor(f float64)      { h.v.Page().SetZoomFactor(f) }
+func (h *mygoWebHandle) SetZoomFactor(f float64) {
+	if f <= 0 {
+		return
+	}
+	// 值未变化时不重复下发 put_ZoomFactor，避免触发页面二次重排导致表格/滚动条合成层错位。
+	if !zoomDiffers(h.v.Page().ZoomFactor(), f) {
+		return
+	}
+	h.v.Page().SetZoomFactor(f)
+}
+
+func zoomDiffers(cur, target float64) bool {
+	return math.Abs(cur-target) >= 0.001
+}
+
+// layoutRefreshScript 让 Element UI 表格重新测量表头/表体高度与偏移，并让自定义滚动条重算滑块位置。
+const layoutRefreshScript = `(function(){try{window.dispatchEvent(new Event('resize'));window.dispatchEvent(new Event('scroll'));var w=document.querySelectorAll('.el-scrollbar__wrap');for(var i=0;i<w.length;i++){w[i].dispatchEvent(new Event('scroll'));}}catch(e){}})();`
+
+func nudgeWebLayout(handles ...webViewHandle) {
+	for _, h := range handles {
+		handle := h
+		if handle == nil {
+			continue
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_, _ = handle.EvalContext(ctx, layoutRefreshScript)
+		}()
+	}
+}
 func (h *mygoWebHandle) EvalContext(ctx context.Context, code string) (any, error) {
 	return h.v.Page().EvalContext(ctx, code)
 }
@@ -102,10 +132,15 @@ func (sh *Shell) stepWebZoom(deltaPercent int) {
 	}
 	z := float64(nextPct) / 100
 	sh.webZoomSig.Set(z)
+	var active []webViewHandle
 	for _, st := range []*embeddedWebState{sh.wallWeb, sh.pluginWeb} {
 		if st != nil && st.mounted && st.handle != nil {
 			st.handle.SetZoomFactor(z)
+			active = append(active, st.handle)
 		}
+	}
+	if len(active) > 0 {
+		sh.scheduleAfter(80*time.Millisecond, func() { nudgeWebLayout(active...) })
 	}
 	svc := sh.webHostService
 	if svc == nil {
@@ -142,6 +177,39 @@ func zoomPercentLabel(z float64) string {
 
 func (sh *Shell) SetWindow(w *mygo.Window) {
 	sh.win = w
+	if w != nil {
+		w.OnResize(sh.handleMainWindowResize)
+	}
+}
+
+// scheduleAfter 在主线程延迟执行 fn；测试环境通过 afterUI 绑定 Tester 时钟。
+func (sh *Shell) scheduleAfter(d time.Duration, fn func()) {
+	if sh.afterUI != nil {
+		sh.afterUI(d, fn)
+		return
+	}
+	time.AfterFunc(d, fn)
+}
+
+// handleMainWindowResize 在主窗口最大化或尺寸变化后防抖刷新内嵌页面的布局测量。
+func (sh *Shell) handleMainWindowResize() {
+	sh.resizeToken++
+	tok := sh.resizeToken
+	sh.scheduleAfter(180*time.Millisecond, func() {
+		if tok != sh.resizeToken {
+			return
+		}
+		var active []webViewHandle
+		for _, st := range []*embeddedWebState{sh.wallWeb, sh.pluginWeb} {
+			if st != nil && st.mounted && st.handle != nil {
+				sh.applyEmbeddedZoom(st.handle)
+				active = append(active, st.handle)
+			}
+		}
+		if len(active) > 0 {
+			nudgeWebLayout(active...)
+		}
+	})
 }
 
 func (sh *Shell) defaultWebViewFactory() (webViewHandle, error) {
@@ -213,10 +281,16 @@ func (sh *Shell) startEmbeddedLoad(st *embeddedWebState, kind string, onNavigate
 			if loadErr := handle.LoadURL(url); loadErr != nil {
 				st.errSig.Set("加载页面失败：" + loadErr.Error())
 			}
-			// WebView2 首次布局或导航完成可能重置缩放，延迟再应用一次确保生效。
+			// WebView2 首次布局或导航完成可能重置缩放，延迟再应用一次确保生效（值相同会被去重跳过）。
 			c.After(300*time.Millisecond, func() {
 				if st.mounted && st.handle == handle {
 					sh.applyEmbeddedZoom(handle)
+				}
+			})
+			// 首次样式/字体与表格高度稳定后再做一次表格/滚动条布局重测，避免大窗口下表头与行错位。
+			c.After(650*time.Millisecond, func() {
+				if st.mounted && st.handle == handle {
+					nudgeWebLayout(handle)
 				}
 			})
 		})
