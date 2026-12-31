@@ -156,3 +156,31 @@ func TestWallOpenMediaDirAndGoBackEvents(t *testing.T) {
 		return shell.page.Peek() == "files" && shell.filesModel.path == root+"/movies" && tt.HasExactText("a.mkv")
 	}, 300*time.Millisecond, "openMediaDir navigates to containing folder in files page")
 }
+
+func TestWallDefaultZoomAndCycleButton(t *testing.T) {
+	shell := NewShell(&fakeDashboardService{})
+	shell.webHostService = &fakeWebHostService{}
+	handles := []*fakeWebViewHandle{}
+	shell.webViewFactory = func() (webViewHandle, error) {
+		h := newFakeWebViewHandle()
+		handles = append(handles, h)
+		return h, nil
+	}
+	tt := ui.NewTester(shell.Home, 1585, 1067)
+	defer tt.Close()
+	tt.Frame()
+	if err := tt.Click("影视墙"); err != nil {
+		t.Fatal(err)
+	}
+	waitCondition(t, tt, func() bool { return len(handles) == 1 && handles[0].lastZoom() == defaultEmbeddedPageZoom }, 200*time.Millisecond, "default 80 percent zoom applied to wall webview")
+	if !tt.HasExactText("缩放 80%") {
+		t.Fatal("zoom button label should show 缩放 80%")
+	}
+	if err := tt.Click("缩放 80%"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if shell.wallWeb.zoomSig.Peek() != 0.9 || handles[0].lastZoom() != 0.9 || !tt.HasExactText("缩放 90%") {
+		t.Fatalf("zoom cycle to 90%% failed: sig=%v handle=%v", shell.wallWeb.zoomSig.Peek(), handles[0].lastZoom())
+	}
+}

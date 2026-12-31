@@ -28,6 +28,9 @@ func (sh *Shell) wall() {
 							style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true),
 						)
 					})
+					components.SecondaryButtonDynamic(func() string {
+						return zoomPercentLabel(st.zoomSig.Get())
+					}, func() { cycleEmbeddedZoom(st) }).Tooltip("切换内嵌页面缩放比例（75% / 80% / 90% / 100%）")
 					components.SecondaryButton("刷新页面", func() {
 						st.gen++
 						st.loadingSig.Set(true)

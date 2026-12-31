@@ -18,6 +18,7 @@ type fakeWebViewHandle struct {
 	tw     *ui.TestWebView
 	mu     sync.Mutex
 	loaded []string
+	zooms  []float64
 	closed bool
 	evalJS []string
 	onNav  func(e *mygo.NavigateEvent)
@@ -28,6 +29,21 @@ func newFakeWebViewHandle() *fakeWebViewHandle {
 }
 
 func (h *fakeWebViewHandle) NativeView() ui.NativeWebView { return h.tw }
+
+func (h *fakeWebViewHandle) SetZoomFactor(f float64) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.zooms = append(h.zooms, f)
+}
+
+func (h *fakeWebViewHandle) lastZoom() float64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.zooms) == 0 {
+		return 0
+	}
+	return h.zooms[len(h.zooms)-1]
+}
 
 func (h *fakeWebViewHandle) handleCountLoaded() int {
 	h.mu.Lock()

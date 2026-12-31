@@ -17,6 +17,7 @@ import (
 type webViewHandle interface {
 	NativeView() ui.NativeWebView
 	LoadURL(url string) error
+	SetZoomFactor(f float64)
 	OnWillNavigate(fn func(e *mygo.NavigateEvent)) func()
 	EvalContext(ctx context.Context, code string) (any, error)
 	Focus()
@@ -30,6 +31,7 @@ type mygoWebHandle struct {
 
 func (h *mygoWebHandle) NativeView() ui.NativeWebView { return h.v }
 func (h *mygoWebHandle) LoadURL(url string) error     { return h.v.Page().LoadURL(url) }
+func (h *mygoWebHandle) SetZoomFactor(f float64)      { h.v.Page().SetZoomFactor(f) }
 func (h *mygoWebHandle) EvalContext(ctx context.Context, code string) (any, error) {
 	return h.v.Page().EvalContext(ctx, code)
 }
@@ -54,6 +56,7 @@ type embeddedWebState struct {
 	errSig     *ui.Signal[string]
 	handleSig  *ui.Signal[webViewHandle]
 	urlSig     *ui.Signal[string]
+	zoomSig    *ui.Signal[float64]
 
 	handle  webViewHandle
 	offNav  func()
@@ -62,12 +65,58 @@ type embeddedWebState struct {
 }
 
 func newEmbeddedWebState() *embeddedWebState {
+	return newEmbeddedWebStateWithZoom(1.0)
+}
+
+func newEmbeddedWebStateWithZoom(zoom float64) *embeddedWebState {
+	if zoom <= 0 {
+		zoom = 1.0
+	}
 	return &embeddedWebState{
 		loadingSig: ui.NewSignal(false),
 		errSig:     ui.NewSignal(""),
 		handleSig:  ui.NewSignal[webViewHandle](nil),
 		urlSig:     ui.NewSignal(""),
+		zoomSig:    ui.NewSignal(zoom),
 	}
+}
+
+// defaultEmbeddedPageZoom 内嵌影视墙与插件页面默认缩放（80%，与官方内嵌页面缩放习惯一致）。
+const defaultEmbeddedPageZoom = 0.8
+
+func applyEmbeddedZoom(st *embeddedWebState, handle webViewHandle) {
+	if handle == nil {
+		return
+	}
+	if z := st.zoomSig.Peek(); z > 0 {
+		handle.SetZoomFactor(z)
+	}
+}
+
+func setEmbeddedZoom(st *embeddedWebState, z float64) {
+	if z <= 0 {
+		return
+	}
+	st.zoomSig.Set(z)
+	if st.handle != nil {
+		st.handle.SetZoomFactor(z)
+	}
+}
+
+func cycleEmbeddedZoom(st *embeddedWebState) {
+	steps := []float64{0.75, 0.8, 0.9, 1.0}
+	current := st.zoomSig.Peek()
+	for i, s := range steps {
+		if current >= s-0.001 && current <= s+0.001 {
+			setEmbeddedZoom(st, steps[(i+1)%len(steps)])
+			return
+		}
+	}
+	setEmbeddedZoom(st, defaultEmbeddedPageZoom)
+}
+
+func zoomPercentLabel(z float64) string {
+	return fmt.Sprintf("缩放 %d%%", int(z*100+0.5))
 }
 
 func (sh *Shell) SetWindow(w *mygo.Window) {
@@ -139,9 +188,16 @@ func (sh *Shell) startEmbeddedLoad(st *embeddedWebState, kind string, onNavigate
 			st.handleSig.Set(handle)
 			st.urlSig.Set(url)
 			st.loadingSig.Set(false)
+			applyEmbeddedZoom(st, handle)
 			if loadErr := handle.LoadURL(url); loadErr != nil {
 				st.errSig.Set("加载页面失败：" + loadErr.Error())
 			}
+			// WebView2 首次布局或导航完成可能重置缩放，延迟再应用一次确保生效。
+			c.After(300*time.Millisecond, func() {
+				if st.mounted && st.handle == handle {
+					applyEmbeddedZoom(st, handle)
+				}
+			})
 		})
 	}()
 }
@@ -171,6 +227,7 @@ func (sh *Shell) startDirectURLLoad(st *embeddedWebState, targetURL string, onNa
 	st.handleSig.Set(handle)
 	st.urlSig.Set(targetURL)
 	st.loadingSig.Set(false)
+	applyEmbeddedZoom(st, handle)
 	if loadErr := handle.LoadURL(targetURL); loadErr != nil {
 		st.errSig.Set("加载授权页面失败：" + loadErr.Error())
 	}
@@ -235,14 +292,14 @@ func (sh *Shell) renderEmbeddedWeb(st *embeddedWebState, kindFn func() string, o
 
 func (sh *Shell) ensureWallWebState() *embeddedWebState {
 	if sh.wallWeb == nil {
-		sh.wallWeb = newEmbeddedWebState()
+		sh.wallWeb = newEmbeddedWebStateWithZoom(defaultEmbeddedPageZoom)
 	}
 	return sh.wallWeb
 }
 
 func (sh *Shell) ensurePluginWebState() *embeddedWebState {
 	if sh.pluginWeb == nil {
-		sh.pluginWeb = newEmbeddedWebState()
+		sh.pluginWeb = newEmbeddedWebStateWithZoom(defaultEmbeddedPageZoom)
 	}
 	return sh.pluginWeb
 }
