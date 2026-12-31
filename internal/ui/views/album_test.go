@@ -268,7 +268,8 @@ func makeTestJPEG(t *testing.T, w, h int) []byte {
 
 func setupFakeAlbum(t *testing.T) (*fakeAlbumBackend, *albumModel) {
 	t.Helper()
-	now := time.Now().In(time.Local)
+	// 固定在同一月份与同一 ISO 周内的两天（周四、周三），避免月初/元旦跨月导致分组断言漂移。
+	now := time.Date(2026, 6, 18, 12, 0, 0, 0, time.Local)
 	d1 := now.Format("2006-01-02")
 	d2 := now.AddDate(0, 0, -1).Format("2006-01-02")
 	t1 := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC).Unix()

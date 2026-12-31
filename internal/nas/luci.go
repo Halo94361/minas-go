@@ -52,6 +52,7 @@ type Client struct {
 	mu           sync.Mutex
 	httpClient   *http.Client
 	webdavClient *http.Client
+	pluginClient *http.Client
 
 	statusMu   sync.Mutex
 	statusSubs map[int]func(code int, path string)
@@ -102,7 +103,7 @@ func NewClient(opts ClientOptions) (*Client, error) {
 		timeout:    opts.Timeout,
 		userAgent:  userAgent,
 	}
-	client.httpClient = client.newHTTPClient(certs.Bundle())
+	client.httpClient = client.newHTTPClientWithPool(certs.Bundle(), 8, 4, 16)
 	return client, nil
 }
 
@@ -232,34 +233,44 @@ func (c *Client) doOnce(ctx context.Context, path string, payload []byte, out an
 	return nil
 }
 
-func (c *Client) httpClientsForRequest() (*http.Client, *http.Client, error) {
+func (c *Client) httpClientsAll() (*http.Client, *http.Client, *http.Client, error) {
 	changed, err := c.certs.ReloadIfChanged()
 	if err != nil {
-		return nil, nil, fmt.Errorf("重新加载证书: %w", err)
+		return nil, nil, nil, fmt.Errorf("重新加载证书: %w", err)
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if changed || c.httpClient == nil || c.webdavClient == nil {
-		if c.httpClient != nil {
-			if old, ok := c.httpClient.Transport.(*http.Transport); ok {
-				old.CloseIdleConnections()
-			}
-		}
-		if c.webdavClient != nil {
-			if old, ok := c.webdavClient.Transport.(*http.Transport); ok {
-				old.CloseIdleConnections()
+	if changed || c.httpClient == nil || c.webdavClient == nil || c.pluginClient == nil {
+		for _, hc := range []*http.Client{c.httpClient, c.webdavClient, c.pluginClient} {
+			if hc != nil {
+				if tr, ok := hc.Transport.(*http.Transport); ok {
+					tr.CloseIdleConnections()
+				}
 			}
 		}
 		bundle := c.certs.Bundle()
-		c.httpClient = c.newHTTPClient(bundle)
-		c.webdavClient = c.newHTTPClient(bundle)
+		// 原生 LuCI 并发由 app 层信号量限制在 3~4 路；底层连接池只负责隔离不同业务互不挤占。
+		c.httpClient = c.newHTTPClientWithPool(bundle, 8, 4, 16)
+		c.webdavClient = c.newHTTPClientWithPool(bundle, 16, 8, 32)
+		// 内嵌 WebView2 页面（海报、JS、XHR 与 __webdav）请求量大且无原生信号量，使用独立连接池避免挤占控制面。
+		c.pluginClient = c.newHTTPClientWithPool(bundle, 24, 16, 48)
 	}
-	return c.httpClient, c.webdavClient, nil
+	return c.httpClient, c.webdavClient, c.pluginClient, nil
+}
+
+func (c *Client) httpClientsForRequest() (*http.Client, *http.Client, error) {
+	httpClient, webdavClient, _, err := c.httpClientsAll()
+	return httpClient, webdavClient, err
 }
 
 func (c *Client) httpClientForRequest() (*http.Client, error) {
-	httpClient, _, err := c.httpClientsForRequest()
+	httpClient, _, _, err := c.httpClientsAll()
 	return httpClient, err
+}
+
+func (c *Client) pluginHTTPClientForRequest() (*http.Client, error) {
+	_, _, pluginClient, err := c.httpClientsAll()
+	return pluginClient, err
 }
 
 func (c *Client) newRequest(ctx context.Context, method, rawURL string, payload []byte, overrideHost bool) (*http.Request, error) {
@@ -354,7 +365,7 @@ func readLimited(body io.Reader, maxBytes int64) ([]byte, error) {
 	return data, nil
 }
 
-func (c *Client) newHTTPClient(bundle *CertBundle) *http.Client {
+func (c *Client) newHTTPClientWithPool(bundle *CertBundle, maxConnsPerHost, maxIdleConnsPerHost, maxIdleConns int) *http.Client {
 	transport := &http.Transport{
 		Proxy: nil,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -362,9 +373,9 @@ func (c *Client) newHTTPClient(bundle *CertBundle) *http.Client {
 		},
 		TLSClientConfig:     bundle.TLSConfig(),
 		ForceAttemptHTTP2:   false,
-		MaxIdleConns:        8,
-		MaxIdleConnsPerHost: 4,
-		MaxConnsPerHost:     4,
+		MaxIdleConns:        maxIdleConns,
+		MaxIdleConnsPerHost: maxIdleConnsPerHost,
+		MaxConnsPerHost:     maxConnsPerHost,
 		IdleConnTimeout:     90 * time.Second,
 		TLSHandshakeTimeout: 10 * time.Second,
 	}

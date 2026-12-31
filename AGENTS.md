@@ -97,14 +97,14 @@ cmd/minas-go  ->  internal/ui  ->  internal/app  ->  internal/nas
 
 - 缩略图缓存写入便携数据目录下的 `cache/thumb/`（默认在可执行文件同级 `cache/thumb/`），缓存键由 `mtime`、文件大小、路径与质量档位组成，算法使用 MD5 摘要。
 - 同一资源的并发请求合并为一次设备请求，结果广播给等待方。
-- 设备请求并发度默认限制在 3 到 4 路，列表与缩略图请求分别设置队列。
+- 设备原生请求并发度由 app 层信号量限制（缩略图 `thumbConcurrency=4`、上传/下载各 `transferConcurrency=3`）。底层 `nas.Client` 维护三个互不混用的 mTLS HTTP/1.1 连接池（`httpClientsAll` 统一在证书热加载时重建）：LuCI 控制面/原生缩略图 `httpClient`（`MaxConnsPerHost=8`）、WebDAV 流与传输 `webdavClient`（`MaxConnsPerHost=16`）、内嵌 `PluginProxy` 专用 `pluginClient`（`MaxConnsPerHost=24`，供 `PluginProxy` 的普通页面/海报/XHR 转发和 `serveWebDAV` 共用）。新增功能不要跨池借用 `httpClient`，避免无信号量限制的 WebView2 请求挤占系统轮询与 token 刷新。
 - 设备状态更新由 app 层合并后通过事件通道推送，单次业务响应触发的刷新按设备状态事件处理。
 - 长列表使用分页 token，页面滚动按需加载。
 
 ### Web 宿主（影视墙与插件）
 
 - 设备页面地址通过 `plugincenter/get_app_list` 获取：影视墙取「影视」条目（资源路径 `/plugin/<uid>/mediacenter/...`），插件页取迅雷与百度网盘条目（`/plugin/<uid>/<key>/...`）。设备返回地址中的 `localhost` 替换为设备局域网地址。
-- 设备页面通过 `internal/nas` 的本地反向代理访问，代理在 `127.0.0.1` 随机端口监听并使用随机路径前缀。
+- 设备页面通过 `internal/nas` 的本地反向代理访问，代理在 `127.0.0.1` 随机端口监听并使用随机路径前缀；上游 HTTP 请求统一走独立的 `pluginClient` 连接池（上限 24 连接，`pluginHTTPClientForRequest`），不复用 `httpClient`/`webdavClient`，避免海报墙大量小图片/静态请求与 LuCI 状态轮询或原生传输互相排队。
 - 访问设备页面时终结 mTLS，调用 `plugincenter/get_access_token` 获取 `data.data.token`，向 `/plugin/*`、`/mediacenter/*` 与 `/cgi-bin/*` 注入 `Authorization` 与 `Cookie: token=<token>`。遇到 401 或 403 时刷新令牌并重试一次。
 - 代理向页面注入 shim（`</html>` 前、设备 `js-bridge.js` 之后；HTML 请求 `<script src="<prefix>/__minas/shim.js?kind=...">`）：影视墙 `IS_PLUGIN=false` 只用 `window.hs_callHandler` 回调 JSON 字符串且不定义 `window.microApp`；插件页 `IS_PLUGIN=true` 额外提供 `microApp` 数据通道（`dispatch`/`addDataListener`）与 `postMessage` 监听桥接，非 `hs` 通道经 `window.__minasPush` 回传（`payload.silent==true` 时跳过 ACK 推送）。桥接走本地 `POST <prefix>/__minas/bridge`，代理从 Referer 推导 Source，`app.handlePluginBridge` 按来源白名单分发；桥接事件经 `WebHostService.SubscribeWebHostEvents` → `c.Post` → `Shell.handleWebHostEvent` 在主线程驱动页面跳转与播放器。
 - 迅雷 OAuth：官方授权 URL 由 `app.BuildXunleiOAuthURL(state)` 生成（`redirect_uri=http://xiaomi.station.local`），在独立模态 OAuth WebView 中打开；用 `Page().OnWillNavigate` 拦截回调、经 `app.ParseXunleiOAuthCallback` 取 `code` 并 `PreventDefault`，**必须**用 `c.After(50ms, ...)` 延迟到导航回调栈外再销毁 OAuth WebView 并经 `__minasPush` 回传 `{cmd:"xunleiAuthorize", xunleiAuthorizeCode}`（禁止在 `OnWillNavigate` 回调内直接 `Destroy` 自身 WebView，避免 WebView2 重入死锁）。百度 OAuth 由 `app.BuildBaiduOAuthURL()` 生成（`redirect_uri=http://HSTest`），`ParseBaiduOAuthCallback` 提取 fragment/query 中原始大小写 `access_token`，再经 `BaiduURLWithToken` 把 `token`/`t` 查询参数拼到 hash 前重载插件页。主插件 WebView 的内联回调 URL 由同一 `pluginMainNavGuard` 拦截。

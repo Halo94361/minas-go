@@ -264,7 +264,7 @@ func (p *PluginProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	httpClient, err := p.client.httpClientForRequest()
+	httpClient, err := p.client.pluginHTTPClientForRequest()
 	if err != nil {
 		http.Error(w, "设备连接未就绪: "+err.Error(), http.StatusBadGateway)
 		return
@@ -511,7 +511,7 @@ func (p *PluginProxy) serveWebDAV(w http.ResponseWriter, r *http.Request) {
 	if r.URL.RawQuery != "" {
 		upstream += "?" + r.URL.RawQuery
 	}
-	_, httpClient, err := p.client.httpClientsForRequest()
+	httpClient, err := p.client.pluginHTTPClientForRequest()
 	if err != nil {
 		http.Error(w, "设备 WebDAV 连接未就绪: "+err.Error(), http.StatusBadGateway)
 		return
