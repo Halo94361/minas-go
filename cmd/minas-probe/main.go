@@ -52,6 +52,7 @@ type probeReport struct {
 	AlbumProbe *albumProbeReport `json:"album_probe,omitempty"`
 	VideoProbe *videoProbeReport `json:"video_probe,omitempty"`
 	FileProbe  *fileProbeReport  `json:"file_probe,omitempty"`
+	M3P1Probe  *m3p1ProbeReport  `json:"m3p1_probe,omitempty"`
 }
 
 func main() {
@@ -74,6 +75,7 @@ func run() int {
 	periodProbeFlag := flag.Bool("period-probe", false, "只读探测 member_timeline 不同 period 粒度")
 	videoProbeFlag := flag.Bool("video-probe", false, "额外执行视频列表与 WebDAV Range 只读探测")
 	fileProbeFlag := flag.Bool("file-probe", false, "额外执行文件管理目录、详情、回收站与任务只读探测")
+	m3p1ProbeFlag := flag.Bool("m3p1-probe", false, "额外执行 M3 P1/M4 搜索、历史、收藏与系统状态只读探测")
 	flag.Parse()
 
 	paths, err := config.PortablePaths()
@@ -190,7 +192,7 @@ func run() int {
 		},
 	}
 	overallTimeout := 45 * time.Second
-	if *albumProbeFlag || *videoProbeFlag || *periodProbeFlag || *fileProbeFlag {
+	if *albumProbeFlag || *videoProbeFlag || *periodProbeFlag || *fileProbeFlag || *m3p1ProbeFlag {
 		overallTimeout = 120 * time.Second
 	}
 	if *timeout > 0 && *timeout*3 > overallTimeout {
@@ -243,6 +245,11 @@ func run() int {
 		fileReport = runFileProbe(ctx, client)
 		report.FileProbe = fileReport
 	}
+	var m3p1Report *m3p1ProbeReport
+	if *m3p1ProbeFlag {
+		m3p1Report = runM3P1Probe(ctx, client)
+		report.M3P1Probe = m3p1Report
+	}
 	if *jsonOutput {
 		data, err := json.MarshalIndent(report, "", "  ")
 		if err != nil {
@@ -260,6 +267,9 @@ func run() int {
 		}
 		if fileReport != nil {
 			printFileProbe(fileReport)
+		}
+		if m3p1Report != nil {
+			printM3P1Probe(m3p1Report)
 		}
 	}
 	if poolErr != nil || timelineErr != nil {
