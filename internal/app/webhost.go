@@ -3,11 +3,13 @@ package app
 import (
 	"context"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"minas-go/internal/config"
 	"minas-go/internal/nas"
 )
 
@@ -43,6 +45,8 @@ type WebHostService interface {
 	WebPageURL(ctx context.Context, kind string) (string, error)
 	WebPlugins(ctx context.Context) ([]WebPluginInfo, error)
 	SubscribeWebHostEvents(fn func(WebHostEvent)) func()
+	WebZoom(ctx context.Context) (float64, error)
+	SaveWebZoom(ctx context.Context, ratio float64) error
 }
 
 type webVideoItem struct {
@@ -143,6 +147,45 @@ func (s *Services) WebPlugins(ctx context.Context) ([]WebPluginInfo, error) {
 		out = append(out, info)
 	}
 	return out, nil
+}
+
+// WebZoom 从便携 config.json 的 web_zoom 字段读取内嵌页面缩放比例（1 为 100%）。
+func (s *Services) WebZoom(ctx context.Context) (float64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	cfg, err := s.loadConfig()
+	if err != nil {
+		return 0, wrapAppError(err, "CONFIG", "读取缩放配置失败")
+	}
+	return float64(cfg.WebZoom) / 100, nil
+}
+
+// SaveWebZoom 将缩放比例（50% 到 200%）四舍五入到整数百分比后合并写回 config.json，保留设备、外观与窗口状态。
+func (s *Services) SaveWebZoom(ctx context.Context, ratio float64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if ratio < 0.5 {
+		ratio = 0.5
+	}
+	if ratio > 2.0 {
+		ratio = 2.0
+	}
+	pct := int(math.Round(ratio * 100))
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
+	cfg, err := s.loadConfig()
+	if err != nil {
+		return wrapAppError(err, "CONFIG", "读取配置失败")
+	}
+	cfg.WebZoom = pct
+	if err := config.Save(s.paths.ConfigFile, cfg); err != nil {
+		return wrapAppError(err, "CONFIG", "保存缩放配置失败")
+	}
+	return nil
 }
 
 // SubscribeWebHostEvents 订阅桥接动作事件，回调在桥接请求 goroutine 触发，UI 需 Post 回主线程。

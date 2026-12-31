@@ -84,6 +84,7 @@ func (sh *Shell) plugins() {
 							sh.switchPluginKind(st, next, guard)
 						}
 					})
+					sh.webZoomControls()
 					components.SecondaryButtonDynamic(func() string {
 						if sh.pluginKindSig.Get() == app.WebPageKindBaiduPan {
 							return "百度授权"

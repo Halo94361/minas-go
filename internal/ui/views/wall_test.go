@@ -157,9 +157,12 @@ func TestWallOpenMediaDirAndGoBackEvents(t *testing.T) {
 	}, 300*time.Millisecond, "openMediaDir navigates to containing folder in files page")
 }
 
-func TestWallDefaultZoomAndCycleButton(t *testing.T) {
-	shell := NewShell(&fakeDashboardService{})
-	shell.webHostService = &fakeWebHostService{}
+func TestWallStepZoomAndPersistence(t *testing.T) {
+	wh := &fakeWebHostService{zoom: 0.65}
+	shell := NewShell(struct {
+		app.DashboardService
+		app.WebHostService
+	}{&fakeDashboardService{}, wh})
 	handles := []*fakeWebViewHandle{}
 	shell.webViewFactory = func() (webViewHandle, error) {
 		h := newFakeWebViewHandle()
@@ -169,18 +172,39 @@ func TestWallDefaultZoomAndCycleButton(t *testing.T) {
 	tt := ui.NewTester(shell.Home, 1585, 1067)
 	defer tt.Close()
 	tt.Frame()
+	// 启动读取持久化的 65%，未进入影视墙前不建 WebView。
+	if shell.webZoomSig.Peek() != 0.65 {
+		t.Fatalf("initial zoom from saved config = %v, want 0.65", shell.webZoomSig.Peek())
+	}
 	if err := tt.Click("影视墙"); err != nil {
 		t.Fatal(err)
 	}
-	waitCondition(t, tt, func() bool { return len(handles) == 1 && handles[0].lastZoom() == defaultEmbeddedPageZoom }, 200*time.Millisecond, "default 80 percent zoom applied to wall webview")
-	if !tt.HasExactText("缩放 80%") {
-		t.Fatal("zoom button label should show 缩放 80%")
+	waitCondition(t, tt, func() bool { return len(handles) == 1 && handles[0].lastZoom() == 0.65 }, 200*time.Millisecond, "saved 65 percent zoom applied on entry")
+	if !tt.HasExactText("65%") {
+		t.Fatal("zoom label should show 65%")
 	}
-	if err := tt.Click("缩放 80%"); err != nil {
+
+	// 5% 步进：65 -> 60 -> 65 -> 70 -> 75，且依次持久化。
+	if err := tt.Click("缩小"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
-	if shell.wallWeb.zoomSig.Peek() != 0.9 || handles[0].lastZoom() != 0.9 || !tt.HasExactText("缩放 90%") {
-		t.Fatalf("zoom cycle to 90%% failed: sig=%v handle=%v", shell.wallWeb.zoomSig.Peek(), handles[0].lastZoom())
+	waitCondition(t, tt, func() bool { return wh.savedZoomCount() == 1 && tt.HasExactText("60%") && handles[0].lastZoom() == 0.6 }, 200*time.Millisecond, "step down to 60% and persisted")
+
+	for i := 0; i < 3; i++ {
+		if err := tt.Click("放大"); err != nil {
+			t.Fatal(err)
+		}
 	}
+	waitCondition(t, tt, func() bool {
+		return wh.savedZoomCount() == 4 && tt.HasExactText("75%") && handles[0].lastZoom() == 0.75
+	}, 200*time.Millisecond, "three steps up to 75% persisted")
+
+	// 离开再进入新 WebView 仍使用最后保存的 75%。
+	if err := tt.Click("文件"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("影视墙"); err != nil {
+		t.Fatal(err)
+	}
+	waitCondition(t, tt, func() bool { return len(handles) == 2 && handles[1].lastZoom() == 0.75 }, 200*time.Millisecond, "re-enter wall applies persisted 75% to new webview")
 }

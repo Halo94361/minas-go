@@ -29,6 +29,7 @@ type Config struct {
 	Appearance   *Appearance            `json:"appearance,omitempty"`
 	WindowStates map[string]WindowState `json:"window_states,omitempty"`
 	DownloadDir  string                 `json:"download_dir,omitempty"`
+	WebZoom      int                    `json:"web_zoom,omitempty"`
 }
 
 // WindowState 是窗口位置、尺寸与最大化状态的持久化结构。
@@ -72,6 +73,14 @@ func (c *Config) Normalize() {
 	}
 	c.Active = strings.TrimSpace(c.Active)
 	c.DownloadDir = strings.TrimSpace(c.DownloadDir)
+	switch {
+	case c.WebZoom <= 0:
+		c.WebZoom = 80
+	case c.WebZoom < 50:
+		c.WebZoom = 50
+	case c.WebZoom > 200:
+		c.WebZoom = 200
+	}
 	for i := range c.Devices {
 		c.Devices[i] = c.Devices[i].Normalized()
 	}
@@ -237,7 +246,7 @@ func Load(path string) (*Config, error) {
 
 // Save 以原子方式写入配置文件。
 func Save(path string, cfg *Config) error {
-	snapshot := Config{Version: cfg.Version, Active: cfg.Active, Devices: append([]Device(nil), cfg.Devices...), WindowStates: maps.Clone(cfg.WindowStates), DownloadDir: cfg.DownloadDir}
+	snapshot := Config{Version: cfg.Version, Active: cfg.Active, Devices: append([]Device(nil), cfg.Devices...), WindowStates: maps.Clone(cfg.WindowStates), DownloadDir: cfg.DownloadDir, WebZoom: cfg.WebZoom}
 	if cfg.Appearance != nil {
 		appearance := *cfg.Appearance
 		snapshot.Appearance = &appearance

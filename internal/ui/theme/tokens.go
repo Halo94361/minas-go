@@ -49,12 +49,13 @@ const (
 
 // 窗口与布局尺寸。
 const (
-	WindowWidth             = 1080
-	WindowHeight            = 960
-	WindowMinWidth          = 720
-	WindowMinHeight         = 600
-	SidebarWidth    float32 = 248
-	NavIconSize     float32 = 20
+	WindowWidth               = 1080
+	WindowHeight              = 960
+	WindowMinWidth            = 720
+	WindowMinHeight           = 600
+	SidebarWidth      float32 = 248
+	NavIconSize       float32 = 20
+	WebZoomLabelWidth float32 = 56
 )
 
 // 组件尺寸。

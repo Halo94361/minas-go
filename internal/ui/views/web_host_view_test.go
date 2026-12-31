@@ -81,6 +81,31 @@ type fakeWebHostService struct {
 	blockCh    chan struct{}
 	listeners  []func(app.WebHostEvent)
 	pluginList []app.WebPluginInfo
+	zoom       float64
+	savedZooms []float64
+}
+
+func (f *fakeWebHostService) WebZoom(ctx context.Context) (float64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.zoom <= 0 {
+		return 0.8, nil
+	}
+	return f.zoom, nil
+}
+
+func (f *fakeWebHostService) SaveWebZoom(ctx context.Context, ratio float64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.zoom = ratio
+	f.savedZooms = append(f.savedZooms, ratio)
+	return nil
+}
+
+func (f *fakeWebHostService) savedZoomCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.savedZooms)
 }
 
 func (f *fakeWebHostService) WebPageURL(ctx context.Context, kind string) (string, error) {

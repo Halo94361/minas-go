@@ -3,6 +3,7 @@ package views
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -56,7 +57,6 @@ type embeddedWebState struct {
 	errSig     *ui.Signal[string]
 	handleSig  *ui.Signal[webViewHandle]
 	urlSig     *ui.Signal[string]
-	zoomSig    *ui.Signal[float64]
 
 	handle  webViewHandle
 	offNav  func()
@@ -65,58 +65,79 @@ type embeddedWebState struct {
 }
 
 func newEmbeddedWebState() *embeddedWebState {
-	return newEmbeddedWebStateWithZoom(1.0)
-}
-
-func newEmbeddedWebStateWithZoom(zoom float64) *embeddedWebState {
-	if zoom <= 0 {
-		zoom = 1.0
-	}
 	return &embeddedWebState{
 		loadingSig: ui.NewSignal(false),
 		errSig:     ui.NewSignal(""),
 		handleSig:  ui.NewSignal[webViewHandle](nil),
 		urlSig:     ui.NewSignal(""),
-		zoomSig:    ui.NewSignal(zoom),
 	}
 }
 
-// defaultEmbeddedPageZoom 内嵌影视墙与插件页面默认缩放（80%，与官方内嵌页面缩放习惯一致）。
+// defaultEmbeddedPageZoom 仅在配置尚未设置时使用的默认缩放；用户手动调整后以 config.json 的 web_zoom 为准。
 const defaultEmbeddedPageZoom = 0.8
 
-func applyEmbeddedZoom(st *embeddedWebState, handle webViewHandle) {
-	if handle == nil {
+func (sh *Shell) applyEmbeddedZoom(handle webViewHandle) {
+	if handle == nil || sh.webZoomSig == nil {
 		return
 	}
-	if z := st.zoomSig.Peek(); z > 0 {
+	if z := sh.webZoomSig.Peek(); z > 0 {
 		handle.SetZoomFactor(z)
 	}
 }
 
-func setEmbeddedZoom(st *embeddedWebState, z float64) {
-	if z <= 0 {
+func (sh *Shell) stepWebZoom(deltaPercent int) {
+	if sh.webZoomSig == nil {
 		return
 	}
-	st.zoomSig.Set(z)
-	if st.handle != nil {
-		st.handle.SetZoomFactor(z)
+	curPct := int(math.Round(sh.webZoomSig.Peek() * 100))
+	nextPct := curPct + deltaPercent
+	if nextPct < 50 {
+		nextPct = 50
 	}
-}
-
-func cycleEmbeddedZoom(st *embeddedWebState) {
-	steps := []float64{0.75, 0.8, 0.9, 1.0}
-	current := st.zoomSig.Peek()
-	for i, s := range steps {
-		if current >= s-0.001 && current <= s+0.001 {
-			setEmbeddedZoom(st, steps[(i+1)%len(steps)])
-			return
+	if nextPct > 200 {
+		nextPct = 200
+	}
+	if nextPct == curPct {
+		return
+	}
+	z := float64(nextPct) / 100
+	sh.webZoomSig.Set(z)
+	for _, st := range []*embeddedWebState{sh.wallWeb, sh.pluginWeb} {
+		if st != nil && st.mounted && st.handle != nil {
+			st.handle.SetZoomFactor(z)
 		}
 	}
-	setEmbeddedZoom(st, defaultEmbeddedPageZoom)
+	svc := sh.webHostService
+	if svc == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := svc.SaveWebZoom(ctx, z); err != nil && sh.postToUI != nil {
+			sh.postToUI(func() { components.Toast("保存缩放配置失败：" + err.Error()) })
+		}
+	}()
+}
+
+func (sh *Shell) webZoomControls() ui.Element {
+	return ui.Row().Style(style.Align(style.Center), style.Gap(theme.Space2), style.NoShrink(true)).Children(func() {
+		components.SecondaryButton("缩小", func() { sh.stepWebZoom(-5) }).
+			Disabled(func() bool { return sh.webZoomSig.Get() <= 0.5001 }).
+			Tooltip("缩小 5%，并保存到本地配置")
+		ui.Box().Style(style.Width(theme.WebZoomLabelWidth), style.NoShrink(true), style.Align(style.Center)).Children(func() {
+			ui.Text(func() string { return zoomPercentLabel(sh.webZoomSig.Get()) }).Style(
+				style.FontSize(theme.FontLabel), theme.EmphasisWeight(style.Bold), style.SingleLine(true),
+			)
+		})
+		components.SecondaryButton("放大", func() { sh.stepWebZoom(5) }).
+			Disabled(func() bool { return sh.webZoomSig.Get() >= 1.999 }).
+			Tooltip("放大 5%，并保存到本地配置")
+	})
 }
 
 func zoomPercentLabel(z float64) string {
-	return fmt.Sprintf("缩放 %d%%", int(z*100+0.5))
+	return fmt.Sprintf("%d%%", int(math.Round(z*100)))
 }
 
 func (sh *Shell) SetWindow(w *mygo.Window) {
@@ -188,14 +209,14 @@ func (sh *Shell) startEmbeddedLoad(st *embeddedWebState, kind string, onNavigate
 			st.handleSig.Set(handle)
 			st.urlSig.Set(url)
 			st.loadingSig.Set(false)
-			applyEmbeddedZoom(st, handle)
+			sh.applyEmbeddedZoom(handle)
 			if loadErr := handle.LoadURL(url); loadErr != nil {
 				st.errSig.Set("加载页面失败：" + loadErr.Error())
 			}
 			// WebView2 首次布局或导航完成可能重置缩放，延迟再应用一次确保生效。
 			c.After(300*time.Millisecond, func() {
 				if st.mounted && st.handle == handle {
-					applyEmbeddedZoom(st, handle)
+					sh.applyEmbeddedZoom(handle)
 				}
 			})
 		})
@@ -227,7 +248,7 @@ func (sh *Shell) startDirectURLLoad(st *embeddedWebState, targetURL string, onNa
 	st.handleSig.Set(handle)
 	st.urlSig.Set(targetURL)
 	st.loadingSig.Set(false)
-	applyEmbeddedZoom(st, handle)
+	handle.SetZoomFactor(1.0)
 	if loadErr := handle.LoadURL(targetURL); loadErr != nil {
 		st.errSig.Set("加载授权页面失败：" + loadErr.Error())
 	}
@@ -292,14 +313,14 @@ func (sh *Shell) renderEmbeddedWeb(st *embeddedWebState, kindFn func() string, o
 
 func (sh *Shell) ensureWallWebState() *embeddedWebState {
 	if sh.wallWeb == nil {
-		sh.wallWeb = newEmbeddedWebStateWithZoom(defaultEmbeddedPageZoom)
+		sh.wallWeb = newEmbeddedWebState()
 	}
 	return sh.wallWeb
 }
 
 func (sh *Shell) ensurePluginWebState() *embeddedWebState {
 	if sh.pluginWeb == nil {
-		sh.pluginWeb = newEmbeddedWebStateWithZoom(defaultEmbeddedPageZoom)
+		sh.pluginWeb = newEmbeddedWebState()
 	}
 	return sh.pluginWeb
 }

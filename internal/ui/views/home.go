@@ -88,6 +88,7 @@ type Shell struct {
 	oauthKindSig   *ui.Signal[string]
 	oauthWeb       *embeddedWebState
 	pluginsInfoSig *ui.Signal[[]app.WebPluginInfo]
+	webZoomSig     *ui.Signal[float64]
 }
 
 // NewShell 创建页面集合。
@@ -116,6 +117,7 @@ func NewShell(service app.DashboardService, appearanceServices ...app.Appearance
 		returnPage:        "overview",
 		oauthOpenSig:      ui.NewSignal(false),
 		oauthKindSig:      ui.NewSignal("xunlei"),
+		webZoomSig:        ui.NewSignal(defaultEmbeddedPageZoom),
 	}
 	if albumService, ok := service.(app.AlbumService); ok {
 		sh.albumService = albumService
@@ -137,6 +139,11 @@ func NewShell(service app.DashboardService, appearanceServices ...app.Appearance
 	}
 	if webService, ok := service.(app.WebHostService); ok {
 		sh.webHostService = webService
+		if webService != nil {
+			if z, err := webService.WebZoom(context.Background()); err == nil && z >= 0.5 && z <= 2.0 {
+				sh.webZoomSig.Set(z)
+			}
+		}
 	}
 	return sh
 }
