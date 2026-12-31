@@ -22,11 +22,8 @@ func (sh *Shell) wall() {
 		components.GridCell(components.GridPlace{ColStart: 1, ColSpan: theme.PageGridColumns, RowStart: 1, RowSpan: 1}, func() {
 			components.Panel(func() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space3)).Children(func() {
-					ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space1)).Children(func() {
+					ui.Column().Style(style.Grow(1), style.MinWidth(0)).Children(func() {
 						ui.Text("影视墙").Style(style.FontSize(theme.FontHeading), theme.EmphasisWeight(style.Bold), style.SingleLine(true))
-						ui.Text("使用设备影视页面 · 点击播放用本机原生解码播放 · 切走页面自动释放 WebView 内存").Style(
-							style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true),
-						)
 					})
 					sh.webZoomControls()
 					components.SecondaryButton("刷新页面", func() {

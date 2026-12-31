@@ -24,8 +24,8 @@ var navigationItems = []components.NavItem{
 	{ID: "overview", Label: "概览", Icon: "layout-dashboard"},
 	{ID: "album", Label: "相册", Icon: "image"},
 	{ID: "files", Label: "文件", Icon: "folder"},
-	{ID: "wall", Label: "影视墙", Icon: "film"},
 	{ID: "tasks", Label: "任务", Icon: "list-checks"},
+	{ID: "wall", Label: "影视墙", Icon: "film"},
 	{ID: "plugins", Label: "插件", Icon: "package"},
 	{ID: "settings", Label: "设置", Icon: "settings"},
 }

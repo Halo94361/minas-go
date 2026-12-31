@@ -62,20 +62,19 @@ func (sh *Shell) plugins() {
 				ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Wrap(true), style.Gap(theme.Space3)).Children(func() {
 					ui.Column().Style(style.Gap(theme.Space1)).Children(func() {
 						ui.Text("插件").Style(style.FontSize(theme.FontHeading), theme.EmphasisWeight(style.Bold), style.SingleLine(true))
-						ui.Text(func() string {
+						ui.Show(func() bool {
 							kind := sh.pluginKindSig.Get()
-							status := "进入才加载，切换或离开销毁释放内存"
 							for _, info := range infoSig.Get() {
 								if info.Kind == kind {
-									if !info.Installed {
-										status = "设备上尚未安装该插件，可在官方客户端应用中心安装"
-									} else {
-										status = "已安装 · 进入才加载 · 离开销毁释放内存"
-									}
+									return !info.Installed
 								}
 							}
-							return status
-						}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
+							return false
+						}, func() {
+							ui.Text("设备上尚未安装该插件，可在官方客户端应用中心安装").Style(
+								style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true),
+							)
+						})
 					})
 					ui.Box().Style(style.Grow(1))
 					components.Segments("插件类型", []string{"迅雷", "百度网盘"}, selLabel, func() {
