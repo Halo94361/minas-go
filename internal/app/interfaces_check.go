@@ -10,5 +10,6 @@ var (
 	_ FileService        = (*Services)(nil)
 	_ TransferService    = (*Services)(nil)
 	_ SystemService      = (*Services)(nil)
+	_ WebHostService     = (*Services)(nil)
 	_ UIService          = (*Services)(nil)
 )

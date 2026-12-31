@@ -31,6 +31,7 @@ type Services struct {
 	file      *fileServiceState
 	transfer  *transferState
 	sys       *deviceSystemState
+	webhost   *webHostState
 
 	// systemFileOpener 与 filePreviewDownloader 为测试可注入点；为 nil 时使用系统默认实现。
 	systemFileOpener      func(localPath string) error

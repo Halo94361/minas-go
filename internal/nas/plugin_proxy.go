@@ -166,6 +166,11 @@ func (c *Client) NewPluginProxy(opts PluginProxyOptions) *PluginProxy {
 // Prefix 返回当前代理的路径前缀（形如 /p_abcd1234）。
 func (p *PluginProxy) Prefix() string { return p.prefix }
 
+// Token 返回当前缓存或新获取的插件 token，供页面桥接 cgiToken 回包使用。
+func (p *PluginProxy) Token(ctx context.Context) (string, error) {
+	return p.tokens.Token(ctx)
+}
+
 // Start 在本机回环随机端口启动代理，返回带前缀的基地址（形如 http://127.0.0.1:port/p_xxx）；重复调用幂等。
 func (p *PluginProxy) Start() (string, error) {
 	p.mu.Lock()

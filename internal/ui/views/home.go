@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -72,6 +73,13 @@ type Shell struct {
 	systemService   app.SystemService
 	systemStatus    *ui.Signal[app.DeviceSystemStatus]
 	powerActionBusy *ui.Signal[bool]
+
+	win            *mygo.Window
+	webHostService app.WebHostService
+	webViewFactory webViewFactory
+	wallWeb        *embeddedWebState
+	pluginWeb      *embeddedWebState
+	pluginKindSig  *ui.Signal[string]
 }
 
 // NewShell 创建页面集合。
@@ -96,6 +104,7 @@ func NewShell(service app.DashboardService, appearanceServices ...app.Appearance
 		quitPendingCount:  ui.NewSignal(0),
 		systemStatus:      ui.NewSignal(app.DefaultDeviceSystemStatus()),
 		powerActionBusy:   ui.NewSignal(false),
+		pluginKindSig:     ui.NewSignal("xunlei"),
 	}
 	if albumService, ok := service.(app.AlbumService); ok {
 		sh.albumService = albumService
@@ -114,6 +123,9 @@ func NewShell(service app.DashboardService, appearanceServices ...app.Appearance
 	}
 	if systemService, ok := service.(app.SystemService); ok {
 		sh.systemService = systemService
+	}
+	if webService, ok := service.(app.WebHostService); ok {
+		sh.webHostService = webService
 	}
 	return sh
 }

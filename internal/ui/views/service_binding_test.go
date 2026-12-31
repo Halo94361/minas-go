@@ -22,10 +22,10 @@ func TestNewShellBindsRealServicesAndRendersPowerPanel(t *testing.T) {
 	svc := app.NewWithPaths(config.Paths{Root: dir, ConfigFile: cfgFile})
 	shell := NewShell(svc, svc)
 	if shell.fileService == nil || shell.transferService == nil || shell.albumService == nil ||
-		shell.systemService == nil || shell.accessService == nil {
-		t.Fatalf("real Services binding incomplete: file=%v transfer=%v album=%v system=%v access=%v",
+		shell.systemService == nil || shell.accessService == nil || shell.webHostService == nil {
+		t.Fatalf("real Services binding incomplete: file=%v transfer=%v album=%v system=%v access=%v web=%v",
 			shell.fileService != nil, shell.transferService != nil, shell.albumService != nil,
-			shell.systemService != nil, shell.accessService != nil)
+			shell.systemService != nil, shell.accessService != nil, shell.webHostService != nil)
 	}
 
 	tt := ui.NewTester(shell.Home, 1400, 1050)

@@ -106,6 +106,17 @@ func NewClient(opts ClientOptions) (*Client, error) {
 	return client, nil
 }
 
+// Host 返回配置的设备局域网主机地址。
+func (c *Client) Host() string { return c.host }
+
+// WebDAVPort 返回配置的 WebDAV 端口（默认 5000）。
+func (c *Client) WebDAVPort() int {
+	if c.webdavPort > 0 {
+		return c.webdavPort
+	}
+	return 5000
+}
+
 // CertificateInfo 返回当前客户端证书信息。
 func (c *Client) CertificateInfo() CertInfo {
 	return c.certs.Bundle().Info
