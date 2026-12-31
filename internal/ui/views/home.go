@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
@@ -90,8 +89,6 @@ type Shell struct {
 	oauthWeb       *embeddedWebState
 	pluginsInfoSig *ui.Signal[[]app.WebPluginInfo]
 	webZoomSig     *ui.Signal[float64]
-	afterUI        func(time.Duration, func())
-	resizeToken    int
 }
 
 // NewShell 创建页面集合。
@@ -225,7 +222,6 @@ func (sh *Shell) Home() {
 	})
 	sh.registerLocalFonts()
 	sh.postToUI = c.Post
-	sh.afterUI = func(d time.Duration, fn func()) { c.After(d, fn) }
 	if sh.transferService != nil {
 		notifier := newTransferTransitionNotifier(sh.transferService.TransferTasks())
 		unsub := sh.transferService.SubscribeTransfers(func(tasks []app.FileTransferTask) {

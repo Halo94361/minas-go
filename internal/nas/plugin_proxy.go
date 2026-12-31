@@ -366,11 +366,15 @@ func (p *PluginProxy) writeResponse(w http.ResponseWriter, r *http.Request, resp
 			return
 		}
 		sourceKind := pluginSourceFromPath(r.URL.Path)
+		pageHTML := string(data)
+		if sourceKind == PluginKindBaiduPan {
+			pageHTML = injectBaiduRemRootFix(pageHTML)
+		}
 		scriptSrc := p.prefix + "/__minas/shim.js"
 		if sourceKind != "" {
 			scriptSrc += "?kind=" + sourceKind
 		}
-		html := injectPluginShim(string(data), scriptSrc)
+		html := injectPluginShim(pageHTML, scriptSrc)
 		w.Header().Set("Content-Length", strconv.Itoa(len(html)))
 		w.WriteHeader(resp.StatusCode)
 		_, _ = io.WriteString(w, html)
@@ -460,6 +464,26 @@ func pluginSourceFromPath(path string) string {
 	default:
 		return ""
 	}
+}
+
+// baiduRemFixStyle 钉住百度网盘 PC 页的 rem 根字号。
+// 该页模块 8333 在 Desktop 下把 html 内联根字号设为 clientWidth/1234*39.2，但 px 转 rem 固定除以 39.2；
+// 窗口 clientWidth 偏离 1234（如大屏最大化到 2384）时 rem 尺寸成倍失真而内联 px 行高不变，导致行高错位重叠。
+// 用 CSS !important 覆盖页面 JS 反复写入的内联 font-size，使 1rem 恒等于 39.2px（原生 SetZoomFactor 再整体等比缩放）。
+const baiduRemFixStyle = `<style data-minas-rem-fix="1">html { font-size: 39.2px !important; }</style>`
+
+func injectBaiduRemRootFix(html string) string {
+	lower := strings.ToLower(html)
+	if idx := strings.LastIndex(lower, "</head>"); idx >= 0 {
+		return html[:idx] + baiduRemFixStyle + html[idx:]
+	}
+	if headIdx := strings.Index(lower, "<head"); headIdx >= 0 {
+		if closeIdx := strings.IndexByte(html[headIdx:], '>'); closeIdx >= 0 {
+			end := headIdx + closeIdx + 1
+			return html[:end] + baiduRemFixStyle + html[end:]
+		}
+	}
+	return baiduRemFixStyle + html
 }
 
 func injectPluginShim(html, scriptSrc string) string {
