@@ -10,6 +10,13 @@ import (
 	"minas-go/internal/nas"
 )
 
+// 内嵌页面类型常量，供界面层引用（避免 ui 导入 nas）。
+const (
+	WebPageKindWall     = nas.PluginKindWall
+	WebPageKindXunlei   = nas.PluginKindXunlei
+	WebPageKindBaiduPan = nas.PluginKindBaiduPan
+)
+
 // WebHostEvent 是页面桥接指令转换后发给界面的动作事件。
 type WebHostEvent struct {
 	Type      string // openvideo、openMediaDir、download、goback

@@ -24,6 +24,7 @@ var navigationItems = []components.NavItem{
 	{ID: "overview", Label: "概览", Icon: "layout-dashboard"},
 	{ID: "album", Label: "相册", Icon: "image"},
 	{ID: "files", Label: "文件", Icon: "folder"},
+	{ID: "wall", Label: "影视墙", Icon: "film"},
 	{ID: "tasks", Label: "任务", Icon: "list-checks"},
 	{ID: "plugins", Label: "插件", Icon: "package"},
 	{ID: "settings", Label: "设置", Icon: "settings"},
@@ -80,6 +81,8 @@ type Shell struct {
 	wallWeb        *embeddedWebState
 	pluginWeb      *embeddedWebState
 	pluginKindSig  *ui.Signal[string]
+	wallPlayer     *wallPlayerModel
+	returnPage     string
 }
 
 // NewShell 创建页面集合。
@@ -105,6 +108,7 @@ func NewShell(service app.DashboardService, appearanceServices ...app.Appearance
 		systemStatus:      ui.NewSignal(app.DefaultDeviceSystemStatus()),
 		powerActionBusy:   ui.NewSignal(false),
 		pluginKindSig:     ui.NewSignal("xunlei"),
+		returnPage:        "overview",
 	}
 	if albumService, ok := service.(app.AlbumService); ok {
 		sh.albumService = albumService
@@ -247,7 +251,16 @@ func (sh *Shell) Home() {
 		ui.OnCleanup(unsubSys)
 		sh.refreshSystemStatusAsync()
 	}
+	if sh.webHostService != nil {
+		unsubWeb := sh.webHostService.SubscribeWebHostEvents(func(ev app.WebHostEvent) {
+			c.Post(func() { sh.handleWebHostEvent(ev) })
+		})
+		ui.OnCleanup(unsubWeb)
+	}
 	ui.Watch(sh.page.Get, func(page, prev string) {
+		if page != prev && page != "wall" && page != "plugins" {
+			sh.returnPage = page
+		}
 		if page == "album" && prev != "album" {
 			if m := sh.albumModel; m != nil {
 				m.showAlbumPicker()
@@ -320,8 +333,10 @@ func (sh *Shell) Home() {
 						ui.Show(func() bool { return sh.page.Get() == "overview" }, sh.overview, func() {
 							ui.Show(func() bool { return sh.page.Get() == "album" }, sh.album, func() {
 								ui.Show(func() bool { return sh.page.Get() == "files" }, sh.files, func() {
-									ui.Show(func() bool { return sh.page.Get() == "tasks" }, sh.tasks, func() {
-										ui.Show(func() bool { return sh.page.Get() == "settings" }, sh.settings, sh.placeholder)
+									ui.Show(func() bool { return sh.page.Get() == "wall" }, sh.wall, func() {
+										ui.Show(func() bool { return sh.page.Get() == "tasks" }, sh.tasks, func() {
+											ui.Show(func() bool { return sh.page.Get() == "settings" }, sh.settings, sh.placeholder)
+										})
 									})
 								})
 							})
@@ -333,6 +348,7 @@ func (sh *Shell) Home() {
 		})
 		sh.viewerLayer()
 		sh.fileImageViewerLayer()
+		sh.wallPlayerLayer()
 		ui.AlertDialog(sh.quitConfirmOpen, "有任务正在传输", func() string {
 			return fmt.Sprintf("当前有 %d 个上传或下载任务正在进行。退出前会暂停这些任务并保留进度，下次启动后可继续。", sh.quitPendingCount.Get())
 		}, ui.AlertButton{Label: "继续运行", OnClick: func() { sh.quitConfirmOpen.Set(false) }},
@@ -403,6 +419,8 @@ func pageLabel(id string) string {
 		return "相册"
 	case "files":
 		return "文件"
+	case "wall":
+		return "影视墙"
 	case "tasks":
 		return "任务"
 	case "plugins":
