@@ -83,6 +83,69 @@ type fakeWebHostService struct {
 	pluginList []app.WebPluginInfo
 	zoom       float64
 	savedZooms []float64
+
+	subTracks        map[string][]app.SubtitleTrack
+	subTexts         map[string]string
+	subTrackErr      error
+	subTextErr       error
+	onlineResults    []app.OnlineSubtitleResult
+	onlineErr        error
+	addOnlineResult  app.OnlineSubtitleAddResult
+	addOnlineErr     error
+	addOnlineReqs    []app.AddOnlineSubtitleRequest
+	streamURLs       map[string]string
+	preparedPaths    []string
+	lastSearchKey    string
+	lastSearchedPath string
+}
+
+func (f *fakeWebHostService) VideoSubtitleTracks(ctx context.Context, videoPath string) ([]app.SubtitleTrack, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.subTrackErr != nil {
+		return nil, f.subTrackErr
+	}
+	return f.subTracks[videoPath], nil
+}
+
+func (f *fakeWebHostService) ReadSubtitleText(ctx context.Context, subtitlePath string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.subTextErr != nil {
+		return "", f.subTextErr
+	}
+	return f.subTexts[subtitlePath], nil
+}
+
+func (f *fakeWebHostService) SearchOnlineSubtitles(ctx context.Context, videoPath, keyword string) ([]app.OnlineSubtitleResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastSearchKey = keyword
+	f.lastSearchedPath = videoPath
+	if f.onlineErr != nil {
+		return nil, f.onlineErr
+	}
+	return f.onlineResults, nil
+}
+
+func (f *fakeWebHostService) AddOnlineSubtitle(ctx context.Context, req app.AddOnlineSubtitleRequest) (app.OnlineSubtitleAddResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.addOnlineReqs = append(f.addOnlineReqs, req)
+	if f.addOnlineErr != nil {
+		return app.OnlineSubtitleAddResult{}, f.addOnlineErr
+	}
+	return f.addOnlineResult, nil
+}
+
+func (f *fakeWebHostService) PrepareWebVideoStream(ctx context.Context, videoPath, name string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.preparedPaths = append(f.preparedPaths, videoPath)
+	if u := f.streamURLs[videoPath]; u != "" {
+		return u, nil
+	}
+	return "http://127.0.0.1:19999/stream/" + name, nil
 }
 
 func (f *fakeWebHostService) WebZoom(ctx context.Context) (float64, error) {

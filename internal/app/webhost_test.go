@@ -99,6 +99,9 @@ func TestWebHostBridgeActionsAndSourceWhitelist(t *testing.T) {
 		events[0].Name != "第二集.mp4" || events[0].StreamURL != "http://127.0.0.1:19090/stream/test" || gotStreamItem.Path != "/home/u1/pool0/data/第二集.mp4" {
 		t.Fatalf("openvideo event/item = %+v %+v", events, gotStreamItem)
 	}
+	if len(events[0].Playlist) != 2 || events[0].Playlist[1].Path != "/home/u1/pool0/data/第二集.mp4" {
+		t.Fatalf("openvideo playlist = %+v", events[0].Playlist)
+	}
 
 	// go_fileManager -> openMediaDir 事件。
 	_, err = svc.handlePluginBridge(ctx, nas.PluginBridgeRequest{

@@ -29,7 +29,14 @@ type WebHostEvent struct {
 	StreamURL string
 	Index     int
 	Total     int
+	Playlist  []WebPlayItem
 	Summary   DownloadSubmitResult
+}
+
+// WebPlayItem 是 openvideo 携带的播放列表单项（路径与展示名，切集时按需注册流地址）。
+type WebPlayItem struct {
+	Path string
+	Name string
 }
 
 // WebPluginInfo 是插件页展示的插件入口与安装状态。
@@ -47,6 +54,11 @@ type WebHostService interface {
 	SubscribeWebHostEvents(fn func(WebHostEvent)) func()
 	WebZoom(ctx context.Context) (float64, error)
 	SaveWebZoom(ctx context.Context, ratio float64) error
+	VideoSubtitleTracks(ctx context.Context, videoPath string) ([]SubtitleTrack, error)
+	ReadSubtitleText(ctx context.Context, subtitlePath string) (string, error)
+	SearchOnlineSubtitles(ctx context.Context, videoPath, keyword string) ([]OnlineSubtitleResult, error)
+	AddOnlineSubtitle(ctx context.Context, req AddOnlineSubtitleRequest) (OnlineSubtitleAddResult, error)
+	PrepareWebVideoStream(ctx context.Context, videoPath, name string) (string, error)
 }
 
 type webVideoItem struct {
@@ -475,9 +487,17 @@ func (s *Services) bridgeOpenVideo(ctx context.Context, st *webHostState, source
 	if name == "" {
 		name = pathBaseName(item.Path)
 	}
+	playlist := make([]WebPlayItem, 0, len(videos))
+	for _, v := range videos {
+		vName := v.Name
+		if vName == "" {
+			vName = pathBaseName(v.Path)
+		}
+		playlist = append(playlist, WebPlayItem{Path: v.Path, Name: vName})
+	}
 	st.emit(WebHostEvent{
 		Type: "openvideo", Source: source, MediaPath: item.Path, Name: name,
-		StreamURL: streamURL, Index: index, Total: len(videos),
+		StreamURL: streamURL, Index: index, Total: len(videos), Playlist: playlist,
 	})
 	return map[string]any{"code": 0, "cmd": "openvideo", "timestamp": time.Now().UnixMilli()}, nil
 }
