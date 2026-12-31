@@ -1,6 +1,6 @@
 package nas
 
-// pluginShimTemplate 参数依次为 PREFIX、TOKEN、BRIDGE_URL、IS_PLUGIN、PLUGIN_KIND。
+// pluginShimTemplate 参数依次为 PREFIX、TOKEN、BRIDGE_URL、IS_PLUGIN、PLUGIN_KIND、WEBDAV_PORT。
 // 注入位置在 </html> 之前（设备 js-bridge.js 之后），直接覆盖 window.hs_callHandler。
 // 影视墙保持纯 hs_callHandler 模式（不设置 window.microApp，避免页面切到未验证的 micro-app 分支）；
 // 迅雷/百度网盘插件页额外提供 microApp 数据通道与 postMessage 桥接兼容，回包经 window.__minasPush 异步回传。
@@ -10,13 +10,21 @@ const pluginShimTemplate = `(function () {
   var BRIDGE_URL = %s;
   var IS_PLUGIN = %t;
   var PLUGIN_KIND = %s;
+  var WEBDAV_PORT = %s;
   function log() {
     try { console.log.apply(console, ['[minas-bridge]'].concat([].slice.call(arguments))); } catch (e) {}
   }
   function rewriteURL(u) {
     try {
       var parsed = new URL(u, window.location.href);
-      if (/^https?:$/.test(parsed.protocol) && parsed.origin !== window.location.origin &&
+      if (!/^https?:$/.test(parsed.protocol)) return u;
+      // 页面预播放 WebDAV 校验拼 https://<window.location.hostname>:<webdavPort>/<cleanPath>，
+      // 内嵌到本地 http 代理后 hostname 变成 127.0.0.1（本机），这里按 WebDAV 端口识别并改写到本地代理的只读 WebDAV 通道。
+      if (parsed.origin !== window.location.origin &&
+          (parsed.port === WEBDAV_PORT || parsed.port === '5000')) {
+        return PREFIX + '/__webdav' + parsed.pathname + parsed.search;
+      }
+      if (parsed.origin !== window.location.origin &&
           /^\/(cgi-bin|plugin|mediacenter|image|static)(\/|$)/.test(parsed.pathname)) {
         var basePath = parsed.pathname;
         if (basePath.indexOf(PREFIX + '/') === 0) basePath = basePath.slice(PREFIX.length);

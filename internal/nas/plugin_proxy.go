@@ -255,6 +255,10 @@ func (p *PluginProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.serveBridge(w, r)
 		return
 	}
+	if rest == "/__webdav" || strings.HasPrefix(rest, "/__webdav/") {
+		p.serveWebDAV(w, r)
+		return
+	}
 	if !allowedPluginUpstreamPath(rest) {
 		http.NotFound(w, r)
 		return
@@ -387,7 +391,7 @@ func (p *PluginProxy) serveShim(w http.ResponseWriter, r *http.Request) {
 	}
 	kind := r.URL.Query().Get("kind")
 	isPlugin := kind == PluginKindXunlei || kind == PluginKindBaiduPan
-	shim := fmt.Sprintf(pluginShimTemplate, strconv.Quote(p.prefix), strconv.Quote(token), strconv.Quote(p.prefix+"/__minas/bridge"), isPlugin, strconv.Quote(kind))
+	shim := fmt.Sprintf(pluginShimTemplate, strconv.Quote(p.prefix), strconv.Quote(token), strconv.Quote(p.prefix+"/__minas/bridge"), isPlugin, strconv.Quote(kind), strconv.Quote(strconv.Itoa(p.client.WebDAVPort())))
 	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	_, _ = io.WriteString(w, shim)
@@ -465,6 +469,66 @@ func injectPluginShim(html, scriptSrc string) string {
 		return html[:idx] + tag + html[idx:]
 	}
 	return html + tag
+}
+
+// serveWebDAV 把页面内预播放 HEAD 校验等只读 WebDAV 请求经 mTLS 转发到真实设备 WebDAV 端口。
+// 只允许 GET/HEAD，避免通过页面 WebDAV 校验通道执行写操作。
+func (p *PluginProxy) serveWebDAV(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "本地 WebDAV 通道仅允许只读 GET/HEAD 请求", http.StatusMethodNotAllowed)
+		return
+	}
+	escapedPath := strings.TrimPrefix(r.URL.EscapedPath(), p.prefix+"/__webdav")
+	if escapedPath == "" || !strings.HasPrefix(escapedPath, "/") {
+		escapedPath = "/" + strings.TrimLeft(escapedPath, "/")
+	}
+	upstream := "https://" + net.JoinHostPort(p.client.host, strconv.Itoa(p.client.WebDAVPort())) + escapedPath
+	if r.URL.RawQuery != "" {
+		upstream += "?" + r.URL.RawQuery
+	}
+	_, httpClient, err := p.client.httpClientsForRequest()
+	if err != nil {
+		http.Error(w, "设备 WebDAV 连接未就绪: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	req, err := p.client.newRequest(r.Context(), r.Method, upstream, nil, false)
+	if err != nil {
+		http.Error(w, "创建 WebDAV 转发请求失败: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); auth != "" {
+		req.Header.Set("Authorization", auth)
+	} else if pool, poolErr := p.client.GetPoolInfo(r.Context()); poolErr == nil {
+		req.SetBasicAuth(pool.WebDAV.Username, pool.WebDAV.Password)
+	}
+	req.Header.Set("Accept", "*/*")
+	for _, key := range []string{"Range", "If-Modified-Since", "If-None-Match", "If-Range"} {
+		if v := r.Header.Get(key); v != "" {
+			req.Header.Set(key, v)
+		}
+	}
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		http.Error(w, "请求设备 WebDAV 失败: "+err.Error(), http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	for key, values := range resp.Header {
+		if isPluginHopHeader(key) || strings.EqualFold(key, "Content-Length") || strings.EqualFold(key, "Content-Encoding") {
+			continue
+		}
+		for _, value := range values {
+			w.Header().Add(key, value)
+		}
+	}
+	if resp.ContentLength >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
+	}
+	w.WriteHeader(resp.StatusCode)
+	if r.Method != http.MethodHead {
+		_, _ = io.Copy(w, resp.Body)
+	}
 }
 
 func isPluginHopHeader(key string) bool {
