@@ -16,10 +16,11 @@ type downloadManyRequest struct {
 }
 
 type downloadManyAsyncResult struct {
-	Seq     int
-	Count   int
-	Summary app.BatchDownloadSummary
-	ErrText string
+	Seq          int
+	Count        int
+	Summary      app.BatchDownloadSummary
+	QueueSummary string
+	ErrText      string
 }
 
 type deleteManyAsyncResult struct {
@@ -44,9 +45,10 @@ type daySelectAsyncResult struct {
 
 // albumBatchController 管理相册页的批量下载、删除确认与多选右键菜单。
 type albumBatchController struct {
-	svc    app.AlbumService
-	m      *albumModel
-	onOpen func(app.PhotoItem)
+	svc      app.AlbumService
+	transfer app.TransferService
+	m        *albumModel
+	onOpen   func(app.PhotoItem)
 
 	deleteOpen    *ui.Signal[bool]
 	deleteTargets []app.PhotoItem
@@ -59,9 +61,10 @@ type albumBatchController struct {
 	selectDaySeq int
 }
 
-func newAlbumBatchController(svc app.AlbumService, m *albumModel, onOpen func(app.PhotoItem)) *albumBatchController {
+func newAlbumBatchController(svc app.AlbumService, m *albumModel, transfer app.TransferService, onOpen func(app.PhotoItem)) *albumBatchController {
 	ctrl := &albumBatchController{
 		svc:         svc,
+		transfer:    transfer,
 		m:           m,
 		onOpen:      onOpen,
 		deleteOpen:  ui.NewSignal(false),
@@ -73,6 +76,17 @@ func newAlbumBatchController(svc app.AlbumService, m *albumModel, onOpen func(ap
 	dlAsync := ui.NewAsyncFunc(func() downloadManyRequest { return ctrl.downloadReq.Get() }, func(ctx context.Context, req downloadManyRequest) (downloadManyAsyncResult, error) {
 		if req.Seq == 0 {
 			return downloadManyAsyncResult{}, nil
+		}
+		if ctrl.transfer != nil {
+			specs := make([]app.FileDownloadSpec, 0, len(req.Photos))
+			for _, p := range req.Photos {
+				specs = append(specs, app.FileDownloadSpec{Path: p.Path, Name: p.Name, SizeBytes: p.SizeBytes})
+			}
+			submit, err := ctrl.transfer.SubmitDownload(ctx, specs, "")
+			if err != nil {
+				return downloadManyAsyncResult{Seq: req.Seq, Count: len(req.Photos), ErrText: err.Error()}, nil
+			}
+			return downloadManyAsyncResult{Seq: req.Seq, Count: len(req.Photos), QueueSummary: downloadSubmitSummary(submit)}, nil
 		}
 		summary, err := svc.DownloadMany(ctx, req.Photos, "")
 		if err != nil {
@@ -89,6 +103,10 @@ func newAlbumBatchController(svc app.AlbumService, m *albumModel, onOpen func(ap
 		ctrl.downloading.Set(false)
 		if res.ErrText != "" {
 			components.Toast("下载失败：" + res.ErrText)
+			return
+		}
+		if res.QueueSummary != "" {
+			components.Toast(res.QueueSummary + "（已加入任务中心）")
 			return
 		}
 		if res.Count == 1 {

@@ -29,6 +29,22 @@ func Run(services app.UIService) error {
 			Content:   mygoui.View(shell.Home),
 		})
 		_ = window.SetIcon(brand.IconPNG())
+		if services != nil {
+			if transfer, ok := services.(app.TransferService); ok && transfer != nil {
+				off := mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
+					if e.SessionEnding || shell.AllowQuit() {
+						return
+					}
+					count := app.ActiveTransferCount(transfer.TransferTasks())
+					if count <= 0 {
+						return
+					}
+					e.PreventDefault()
+					shell.RequestQuitConfirmation(count)
+				})
+				window.OnClosed(func() { off() })
+			}
+		}
 	})
 	return mygo.App.Run()
 }

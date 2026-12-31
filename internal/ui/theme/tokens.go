@@ -54,6 +54,7 @@ const (
 	WindowMinWidth          = 720
 	WindowMinHeight         = 600
 	SidebarWidth    float32 = 248
+	NavIconSize     float32 = 20
 )
 
 // 组件尺寸。
@@ -155,11 +156,12 @@ const (
 	FileColTime  float32 = 132
 	FileColFlags float32 = 80
 
-	TaskLeadWidth    float32 = 48
-	TaskIconSize     float32 = 20
-	TaskStatusColW   float32 = 84
-	TaskActionsColW  float32 = 160
-	DeviceStatusColW float32 = 96
+	TaskLeadWidth     float32 = 48
+	TaskIconSize      float32 = 20
+	TaskStatusColW    float32 = 84
+	TaskActionsColW   float32 = 160
+	DeviceStatusColW  float32 = 96
+	DeviceActionsColW float32 = 176
 
 	AlbumGroupPreviewCount int     = 12
 	AlbumCardWidth         float32 = 208

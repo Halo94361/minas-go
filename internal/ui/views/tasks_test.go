@@ -30,7 +30,7 @@ func TestTaskStatusProgressAndFilterHelpers(t *testing.T) {
 	if deviceTaskStateLabel(app.DeviceTask{Status: "success"}) != "成功" {
 		t.Fatal("success status label not localized")
 	}
-	if got := taskSubtitleText(app.FileTransferTask{Kind: app.TransferKindUpload, State: app.TransferStatePaused}); !strings.Contains(got, "重新上传") {
+	if got := taskSubtitleText(app.FileTransferTask{Kind: app.TransferKindUpload, State: app.TransferStatePaused}); !strings.Contains(got, "断点续传") {
 		t.Fatalf("paused upload subtitle = %q", got)
 	}
 	meta := taskProgressMeta(app.FileTransferTask{Kind: app.TransferKindDownload, State: app.TransferStateRunning, TotalBytes: 10_000_000, DoneBytes: 5_000_000, BytesPerSecond: 1_000_000})

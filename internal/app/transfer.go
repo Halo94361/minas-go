@@ -123,6 +123,9 @@ type TransferService interface {
 	RetryTransfer(ctx context.Context, id string) error
 	SubscribeTransfers(fn func([]FileTransferTask)) func()
 	DeviceTasks(ctx context.Context) ([]DeviceTask, error)
+	CtrlDeviceTasks(ctx context.Context, taskIDs []string, command string) error
+	DeleteDeviceTaskHistory(ctx context.Context, taskIDs []string) error
+	ClearDeviceTaskHistory(ctx context.Context, status string) error
 }
 
 type transferTaskEntry struct {

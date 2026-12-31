@@ -157,7 +157,7 @@ func (sh *Shell) album() {
 		m.reloadTick.Update(func(n int) int { return n + 1 })
 	}
 
-	ctrl := newAlbumBatchController(svc, m, func(p app.PhotoItem) { sh.openPhotoViewer(m, p) })
+	ctrl := newAlbumBatchController(svc, m, sh.transferService, func(p app.PhotoItem) { sh.openPhotoViewer(m, p) })
 	ctrl.renderConfirmDialog()
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		if sh.viewerOpen.Peek() || ctrl.deleteOpen.Peek() {

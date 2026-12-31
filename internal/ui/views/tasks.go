@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/style"
@@ -144,7 +145,7 @@ func deviceTaskSucceeded(task app.DeviceTask) bool {
 
 func deviceTaskFailedStatus(status string) bool {
 	switch deviceStatusNormalized(status) {
-	case "fail", "failed", "error":
+	case "fail", "failed", "error", "partial error":
 		return true
 	default:
 		return false
@@ -154,7 +155,7 @@ func deviceTaskFailedStatus(status string) bool {
 func isActiveDeviceTask(task app.DeviceTask) bool {
 	switch deviceStatusNormalized(task.Status) {
 	case "success", "succeeded", "completed", "done",
-		"fail", "failed", "error", "stop", "stopped", "cancel", "canceled", "cancelled":
+		"fail", "failed", "error", "partial error", "stop", "stopped", "cancel", "canceled", "cancelled":
 		return false
 	}
 	if strings.TrimSpace(task.Status) != "" {
@@ -169,6 +170,8 @@ func deviceTaskStateLabel(task app.DeviceTask) string {
 		return "成功"
 	case "fail", "failed", "error":
 		return "失败"
+	case "partial error":
+		return "部分失败"
 	case "running", "processing":
 		return "进行中"
 	case "stop", "stopped":
@@ -202,7 +205,7 @@ func deviceTaskStateTone(task app.DeviceTask) components.BadgeTone {
 	switch deviceStatusNormalized(task.Status) {
 	case "success", "succeeded", "completed", "done":
 		return components.BadgeSuccess
-	case "fail", "failed", "error":
+	case "fail", "failed", "error", "partial error":
 		return components.BadgeDanger
 	case "running", "processing", "pause", "paused", "pending", "waiting", "queued":
 		return components.BadgeAccent
@@ -480,6 +483,8 @@ func (sh *Shell) tasks() {
 	deviceErr := ui.NewSignal("")
 	deviceLoading := ui.NewSignal(true)
 	deviceTick := ui.NewSignal(0)
+	clearSuccessOpen := ui.NewSignal(false)
+	clearFailedOpen := ui.NewSignal(false)
 
 	unsubscribe := transfer.SubscribeTransfers(func(tasks []app.FileTransferTask) {
 		snapshot := append([]app.FileTransferTask(nil), tasks...)
@@ -504,11 +509,97 @@ func (sh *Shell) tasks() {
 		deviceTasks.Set(res.Tasks)
 	}, nil)
 
-	refreshAll := func() {
-		localTasks.Set(transfer.TransferTasks())
-		deviceLoading.Set(true)
+	sectionSig := ui.NewSignal("本机传输")
+	refreshDeviceTasks := func(showLoading bool) {
+		if showLoading {
+			deviceLoading.Set(true)
+		}
 		deviceTick.Update(func(n int) int { return n + 1 })
 	}
+	refreshAll := func() {
+		localTasks.Set(transfer.TransferTasks())
+		refreshDeviceTasks(true)
+	}
+	ctrlDeviceTask := func(id, command string) {
+		if strings.TrimSpace(id) == "" {
+			return
+		}
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			err := transfer.CtrlDeviceTasks(ctx, []string{id}, command)
+			c.Post(func() {
+				if err != nil {
+					components.Toast("设备任务操作失败：" + err.Error())
+				}
+				refreshDeviceTasks(false)
+			})
+		}()
+	}
+	deleteDeviceHistory := func(id string) {
+		if strings.TrimSpace(id) == "" {
+			return
+		}
+		deviceTasks.Update(func(current []app.DeviceTask) []app.DeviceTask {
+			out := make([]app.DeviceTask, 0, len(current))
+			for _, item := range current {
+				if item.TaskID != id {
+					out = append(out, item)
+				}
+			}
+			return out
+		})
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			err := transfer.DeleteDeviceTaskHistory(ctx, []string{id})
+			c.Post(func() {
+				if err != nil {
+					components.Toast("移除设备历史失败：" + err.Error())
+				}
+				refreshDeviceTasks(false)
+			})
+		}()
+	}
+	clearDeviceHistory := func(status string) {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			defer cancel()
+			err := transfer.ClearDeviceTaskHistory(ctx, status)
+			c.Post(func() {
+				if err != nil {
+					components.Toast("清除设备历史失败：" + err.Error())
+					return
+				}
+				components.Toast("已清除设备任务历史")
+				refreshDeviceTasks(false)
+			})
+		}()
+	}
+	aliveDevicePoll := true
+	var cancelDevicePoll func()
+	var scheduleDevicePoll func()
+	scheduleDevicePoll = func() {
+		if !aliveDevicePoll {
+			return
+		}
+		cancelDevicePoll = c.After(5*time.Second, func() {
+			if !aliveDevicePoll {
+				return
+			}
+			if sectionSig.Peek() == "设备任务" && !deviceLoading.Peek() {
+				refreshDeviceTasks(false)
+			}
+			scheduleDevicePoll()
+		})
+	}
+	scheduleDevicePoll()
+	ui.OnCleanup(func() {
+		aliveDevicePoll = false
+		if cancelDevicePoll != nil {
+			cancelDevicePoll()
+		}
+	})
 	pauseTask := func(id string) {
 		go func() {
 			err := transfer.PauseTransfer(id)
@@ -561,7 +652,6 @@ func (sh *Shell) tasks() {
 		}()
 	}
 
-	sectionSig := ui.NewSignal("本机传输")
 	localFilterSig := ui.NewSignal("全部")
 	deviceFilterSig := ui.NewSignal("进行中")
 	cardOptions := sh.cardGlassOptions()
@@ -575,7 +665,7 @@ func (sh *Shell) tasks() {
 							ui.Text("任务").Style(style.FontSize(theme.FontHeading), theme.EmphasisWeight(style.Bold), style.SingleLine(true))
 							ui.Text(func() string {
 								if sectionSig.Get() == "设备任务" {
-									return fmt.Sprintf("设备侧只读任务 · 进行中 %d · 历史 %d",
+									return fmt.Sprintf("设备侧任务 · 进行中 %d · 历史 %d",
 										len(filterDeviceTasks(deviceTasks.Get(), "进行中")),
 										len(filterDeviceTasks(deviceTasks.Get(), "历史记录")))
 								}
@@ -646,9 +736,13 @@ func (sh *Shell) tasks() {
 					components.Panel(func() {
 						ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(theme.Space3), style.Wrap(true)).Children(func() {
 							components.Segments("设备任务筛选", []string{"进行中", "历史记录"}, deviceFilterSig, nil)
+							ui.Show(func() bool { return deviceFilterSig.Get() == "历史记录" }, func() {
+								components.SecondaryButton("清除成功记录", func() { clearSuccessOpen.Set(true) })
+								components.DangerButton("清除失败记录", func() { clearFailedOpen.Set(true) })
+							})
 							ui.Box().Style(style.Grow(1))
 							ui.Text(func() string {
-								return fmt.Sprintf("%d 个任务 · 设备只读", len(filterDeviceTasks(deviceTasks.Get(), deviceFilterSig.Get())))
+								return fmt.Sprintf("%d 个任务 · 设备任务中心", len(filterDeviceTasks(deviceTasks.Get(), deviceFilterSig.Get())))
 							}).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 						})
 						ui.Box().Style(style.Width(style.Fill), style.Height(theme.BorderWidthThin), style.Background(style.Palette.Border), style.NoShrink(true))
@@ -674,7 +768,7 @@ func (sh *Shell) tasks() {
 											ui.For(func() []app.DeviceTask {
 												return filterDeviceTasks(deviceTasks.Get(), deviceFilterSig.Get())
 											}, deviceTaskIdentity, func(task app.DeviceTask) {
-												deviceTaskRow(task)
+												deviceTaskRow(task, ctrlDeviceTask, deleteDeviceHistory)
 											})
 										})
 									})
@@ -686,6 +780,16 @@ func (sh *Shell) tasks() {
 			})
 		})
 	})
+	ui.AlertDialog(clearSuccessOpen, "清除成功设备历史", "将删除设备任务中心全部状态为成功的历史记录，不会删除文件本身，是否继续？",
+		ui.AlertButton{Label: "取消"}, ui.AlertButton{Label: "确认清除成功", OnClick: func() {
+			clearSuccessOpen.Set(false)
+			clearDeviceHistory("success")
+		}})
+	ui.AlertDialog(clearFailedOpen, "清除失败设备历史", "将删除设备任务中心全部失败与部分失败的历史记录，不会删除文件本身，是否继续？",
+		ui.AlertButton{Label: "取消"}, ui.AlertButton{Label: "确认清除失败", Destructive: true, OnClick: func() {
+			clearFailedOpen.Set(false)
+			clearDeviceHistory("failed")
+		}})
 }
 
 func taskEmptyWithAction(title, hint, actionLabel string, onAction func()) ui.Element {
@@ -812,7 +916,7 @@ func taskSubtitleText(task app.FileTransferTask) string {
 	}
 	if task.State == app.TransferStatePaused {
 		if task.Kind == app.TransferKindUpload {
-			return "已暂停 · 继续后将重新上传"
+			return "已暂停 · 继续后按远端临时文件断点续传"
 		}
 		return "已暂停 · 继续后从断点续传"
 	}

@@ -354,6 +354,15 @@ func (sh *Shell) viewerContent(pal func() theme.ViewerPalette) {
 		if req.Seq == 0 {
 			return viewerTextResult{}, nil
 		}
+		if sh.transferService != nil {
+			submit, err := sh.transferService.SubmitDownload(ctx, []app.FileDownloadSpec{{
+				Path: req.Photo.Path, Name: req.Photo.Name, SizeBytes: req.Photo.SizeBytes,
+			}}, "")
+			if err != nil {
+				return viewerTextResult{ErrText: err.Error()}, nil
+			}
+			return viewerTextResult{Text: downloadSubmitSummary(submit), Queued: true}, nil
+		}
 		saved, err := svc.DownloadPhoto(ctx, req.Photo, "")
 		if err != nil {
 			return viewerTextResult{ErrText: err.Error()}, nil
@@ -367,9 +376,14 @@ func (sh *Shell) viewerContent(pal func() theme.ViewerPalette) {
 			return
 		}
 		if res.Text == "" {
+			downloading.Set(false)
 			return
 		}
 		downloading.Set(false)
+		if res.Queued {
+			components.Toast(res.Text + "（已加入任务中心）")
+			return
+		}
 		components.Toast("已下载到 " + res.Text)
 	}, func(a, b viewerTextResult) bool { return a == b })
 

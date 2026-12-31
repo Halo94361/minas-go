@@ -3,6 +3,7 @@ package nas
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // TaskSelector 是任务中心查询的筛选条件。
@@ -93,4 +94,63 @@ func (c *Client) GetTaskInfo(ctx context.Context, taskType string, pageIndex, pa
 		info.Info = []TaskCenterTask{}
 	}
 	return info, nil
+}
+
+// 设备任务控制命令（与官方前端 taskcenter/ctrl_task 一致）。
+const (
+	TaskCmdPause    = "pause"
+	TaskCmdContinue = "continue"
+	TaskCmdCancel   = "cancel"
+)
+
+// CtrlTask 控制设备侧任务，command 取值为 pause、continue 或 cancel。
+func (c *Client) CtrlTask(ctx context.Context, taskIDs []string, command string) error {
+	switch command {
+	case TaskCmdPause, TaskCmdContinue, TaskCmdCancel:
+	default:
+		return fmt.Errorf("不支持的设备任务控制命令: %q", command)
+	}
+	clean := cleanDevicePathIDs(taskIDs)
+	if len(clean) == 0 {
+		return fmt.Errorf("设备任务 ID 列表为空")
+	}
+	body := map[string]any{"task_id": clean, "command": command}
+	if err := c.Do(ctx, "/cgi-bin/luci/taskcenter/ctrl_task", body, nil); err != nil {
+		return fmt.Errorf("控制设备任务失败: %w", err)
+	}
+	return nil
+}
+
+// DeleteTaskHistory 删除设备任务历史；taskIDs 非空时删除指定任务，否则按 status（success 或 failed）清除全部同类历史。
+func (c *Client) DeleteTaskHistory(ctx context.Context, taskIDs []string, status string) error {
+	var selector []TaskSelector
+	if clean := cleanDevicePathIDs(taskIDs); len(clean) > 0 {
+		selector = []TaskSelector{{Key: "task_id", Value: clean}}
+	} else {
+		if status != "success" && status != "failed" {
+			return fmt.Errorf("清除设备历史的状态参数非法: %q", status)
+		}
+		selector = []TaskSelector{
+			{Key: "module", Value: []string{"filemgr"}},
+			{Key: "status", Value: []string{status}},
+		}
+	}
+	if err := c.Do(ctx, "/cgi-bin/luci/taskcenter/delete_history", map[string]any{"selector": selector}, nil); err != nil {
+		return fmt.Errorf("删除设备任务历史失败: %w", err)
+	}
+	return nil
+}
+
+func cleanDevicePathIDs(ids []string) []string {
+	seen := make(map[string]bool, len(ids))
+	out := make([]string, 0, len(ids))
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
 }

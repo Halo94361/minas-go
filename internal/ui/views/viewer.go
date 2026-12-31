@@ -40,6 +40,7 @@ type viewerDetailResult struct {
 type viewerTextResult struct {
 	Text    string
 	ErrText string
+	Queued  bool
 }
 
 func clampZoom(v float32) float32 {

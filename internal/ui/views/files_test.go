@@ -260,6 +260,9 @@ type fakeTransferBackend struct {
 	downloadSkips     []app.DownloadSkippedItem
 	downloadRenames   []app.DownloadRenamedItem
 	clearHistoryCalls int
+	devCtrlCalls      []devCtrlCall
+	devDelHist        [][]string
+	devClearHist      []string
 	uploads           [][]string
 	canceled          []string
 	paused            []string

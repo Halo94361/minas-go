@@ -12,7 +12,42 @@ import (
 	"minas-go/internal/ui/theme"
 )
 
-func deviceTaskRow(task app.DeviceTask) {
+func deviceTaskPausable(t app.DeviceTask) bool {
+	switch deviceStatusNormalized(t.Action) {
+	case "move2trashbin", "restore_trash", "restore_trash_to":
+		return false
+	}
+	switch deviceStatusNormalized(t.Status) {
+	case "running", "processing", "waiting", "pending", "queued":
+		return true
+	default:
+		return false
+	}
+}
+
+func deviceTaskPausablePaused(t app.DeviceTask) bool {
+	switch deviceStatusNormalized(t.Status) {
+	case "pause", "paused":
+		return true
+	default:
+		return false
+	}
+}
+
+func deviceTaskControlKey(t app.DeviceTask) string {
+	if !isActiveDeviceTask(t) {
+		return "history"
+	}
+	if deviceTaskPausable(t) {
+		return "pausable"
+	}
+	if deviceTaskPausablePaused(t) {
+		return "resumable"
+	}
+	return "cancel-only"
+}
+
+func deviceTaskRow(task app.DeviceTask, onCtrl func(id, command string), onDelete func(id string)) {
 	t := task
 	hover := ui.NewSignal(false)
 	active := isActiveDeviceTask(t)
@@ -47,7 +82,7 @@ func deviceTaskRow(task app.DeviceTask) {
 		ui.Row().Style(
 			style.Width(style.Fill),
 			style.Padding(theme.Space3, theme.Space2),
-			style.Columns(style.Tracks(style.Fixed(theme.TaskLeadWidth), style.Fr(4), style.Fr(2), style.Fixed(theme.DeviceStatusColW))),
+			style.Columns(style.Tracks(style.Fixed(theme.TaskLeadWidth), style.Fr(4), style.Fr(2), style.Fixed(theme.DeviceStatusColW), style.Fixed(theme.DeviceActionsColW))),
 			style.Gap(theme.Space2),
 			style.Align(style.Center),
 			style.Radius(theme.RadiusSmall),
@@ -90,8 +125,31 @@ func deviceTaskRow(task app.DeviceTask) {
 					ui.Text(deviceTaskTimeText(t)).Style(style.FontSize(theme.FontCaption), style.TextColor(style.Palette.TextMuted), style.SingleLine(true))
 				}
 			})
-			ui.Row().Style(style.Width(style.Fill), style.Justify(style.End), style.Align(style.Center)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Justify(style.Start), style.Align(style.Center)).Children(func() {
 				components.SoftBadge(deviceTaskStateLabel(t), deviceTaskStateTone(t))
+			})
+			ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Justify(style.Start), style.Gap(theme.Space2)).Children(func() {
+				if active {
+					ui.DynamicOn(func() string {
+						return deviceTaskControlKey(t)
+					}, func(_ string) {
+						if deviceTaskPausable(t) && onCtrl != nil {
+							components.SecondaryButton("暂停", func() { onCtrl(t.TaskID, "pause") })
+						}
+						if deviceTaskPausablePaused(t) && onCtrl != nil {
+							components.SoftButton("继续", func() { onCtrl(t.TaskID, "continue") })
+						}
+						if onCtrl != nil {
+							components.SecondaryButton("取消任务", func() { onCtrl(t.TaskID, "cancel") })
+						}
+					})
+				} else {
+					components.SecondaryButton("移除记录", func() {
+						if t.TaskID != "" && onDelete != nil {
+							onDelete(t.TaskID)
+						}
+					}).Disabled(func() bool { return t.TaskID == "" || onDelete == nil })
+				}
 			})
 		})
 		ui.Box().Style(style.Width(style.Fill), style.Height(theme.BorderWidthThin), style.Background(style.Palette.Border), style.NoShrink(true))

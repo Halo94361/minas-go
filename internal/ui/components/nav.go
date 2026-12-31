@@ -25,6 +25,57 @@ func SideNav(label string, items []NavItem, active *ui.Signal[string]) ui.Elemen
 	return navigation.SideNav(label, converted, active)
 }
 
+// SideNavBadged 渲染支持右侧动态角标的侧边导航；角标文案通过属性函数绑定，不重建按钮节点。
+func SideNavBadged(label string, items []NavItem, active *ui.Signal[string], badge func(id string) string) ui.Element {
+	root := ui.Column().Style(
+		s.Width(s.Fill), s.Gap(theme.Space1), s.Padding(theme.Space1),
+	).FocusGroup(ui.Vertical).Label(label)
+	return root.Children(func() {
+		for _, item := range items {
+			it := item
+			ui.DynamicOn(active.Get, func(current string) {
+				isOn := current == it.ID
+				textColor := s.Palette.Text
+				bgColor := s.Transparent
+				borderColor := s.Transparent
+				if isOn {
+					textColor = theme.AccentPillText
+					bgColor = theme.AccentPillBg
+					borderColor = theme.AccentPillBorder
+				}
+				b := ui.ButtonBase().Label(it.Label).Style(
+					s.Width(s.Fill), s.MinHeight(theme.ControlHeight),
+					s.Padding(theme.Space2, theme.Space3), s.Radius(theme.RadiusMedium),
+					s.Align(s.Center), s.Justify(s.Start), s.Gap(theme.Space3),
+					s.BorderWidth(theme.BorderWidthThin),
+					s.BorderColor(borderColor), s.Background(bgColor),
+					s.Hover(s.Background(s.Palette.SurfaceHover)),
+				).OnClick(func() { active.Set(it.ID) })
+				b.Children(func() {
+					Icon(it.Icon, theme.NavIconSize).Style(s.TextColor(textColor))
+					ui.Text(it.Label).Style(
+						s.FontSize(theme.FontBody), s.SingleLine(true), s.NoShrink(false), s.Grow(1), s.MinWidth(0),
+						s.TextColor(textColor),
+					)
+					if badge != nil {
+						ui.Show(func() bool { return badge(it.ID) != "" }, func() {
+							ui.Box().Style(
+								s.Padding(theme.Space1/2, theme.Space2), s.Radius(theme.RadiusPill),
+								s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+								s.Background(theme.AccentPillBg), s.BorderWidth(theme.BorderWidthThin), s.BorderColor(theme.AccentPillBorder),
+							).Children(func() {
+								ui.Text(func() string { return badge(it.ID) }).Style(
+									s.FontSize(theme.FontCaption), theme.EmphasisWeight(s.Bold), s.TextColor(theme.AccentPillText), s.SingleLine(true),
+								)
+							})
+						})
+					}
+				})
+			})
+		}
+	})
+}
+
 // SoftButton 渲染高对比强调色软按钮，跟随全局深浅色主题切换底色与文字色。
 func SoftButton(label string, onClick func()) ui.Element {
 	return ui.ButtonBase().Label(label).Style(

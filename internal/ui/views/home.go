@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -58,6 +60,14 @@ type Shell struct {
 
 	fileViewerOpen   *ui.Signal[bool]
 	fileViewerLaunch fileImageViewerLaunch
+
+	taskActiveCount  *ui.Signal[int]
+	quitConfirmOpen  *ui.Signal[bool]
+	quitPendingCount *ui.Signal[int]
+	quitAllowed      atomic.Bool
+	postToUI         func(func())
+	desktopNotifier  func(title, body string)
+	quitApp          func()
 }
 
 // NewShell 创建页面集合。
@@ -77,6 +87,9 @@ func NewShell(service app.DashboardService, appearanceServices ...app.Appearance
 		appearanceService: appearanceService,
 		appearance:        ui.NewSignal(initial),
 		page:              ui.NewSignal("overview"),
+		taskActiveCount:   ui.NewSignal(0),
+		quitConfirmOpen:   ui.NewSignal(false),
+		quitPendingCount:  ui.NewSignal(0),
 	}
 	if albumService, ok := service.(app.AlbumService); ok {
 		sh.albumService = albumService
@@ -89,6 +102,9 @@ func NewShell(service app.DashboardService, appearanceServices ...app.Appearance
 	}
 	if transferService, ok := service.(app.TransferService); ok {
 		sh.transferService = transferService
+		if transferService != nil {
+			sh.taskActiveCount.Set(app.ActiveTransferCount(transferService.TransferTasks()))
+		}
 	}
 	return sh
 }
@@ -166,6 +182,24 @@ func (sh *Shell) Home() {
 		return app.NormalizeFontWeight(s.FontWeight), theme.ResolveFontStack(s.FontFamily)
 	})
 	sh.registerLocalFonts()
+	sh.postToUI = c.Post
+	if sh.transferService != nil {
+		notifier := newTransferTransitionNotifier(sh.transferService.TransferTasks())
+		unsub := sh.transferService.SubscribeTransfers(func(tasks []app.FileTransferTask) {
+			snapshot := append([]app.FileTransferTask(nil), tasks...)
+			c.Post(func() {
+				sh.taskActiveCount.Set(app.ActiveTransferCount(snapshot))
+				completed, failed := notifier.observe(snapshot)
+				title, body, ok := transferNotificationText(completed, failed)
+				if !ok {
+					return
+				}
+				components.Toast(body)
+				sh.sendDesktopNotification(title, body)
+			})
+		})
+		ui.OnCleanup(unsub)
+	}
 	light, dark := theme.LightTheme(), theme.DarkTheme()
 	light.Font = theme.ResolveFontStack(sh.appearance.Peek().FontFamily)
 	dark.Font = light.Font
@@ -238,7 +272,15 @@ func (sh *Shell) Home() {
 								style.LetterSpacing(theme.BrandLetterSpacing),
 							)
 						})
-						components.SideNav("主导航", navigationItems, sh.page)
+						components.SideNavBadged("主导航", navigationItems, sh.page, func(id string) string {
+							if id != "tasks" {
+								return ""
+							}
+							if n := sh.taskActiveCount.Get(); n > 0 {
+								return strconv.Itoa(n)
+							}
+							return ""
+						})
 					}, sh.cardGlassOptions()...)
 				})
 				ui.Box().Style(style.Grow(1), style.Width(style.Fill), style.MinWidth(0), style.MinHeight(0), style.Height(style.Fill)).Children(func() {
@@ -257,6 +299,10 @@ func (sh *Shell) Home() {
 		})
 		sh.viewerLayer()
 		sh.fileImageViewerLayer()
+		ui.AlertDialog(sh.quitConfirmOpen, "有任务正在传输", func() string {
+			return fmt.Sprintf("当前有 %d 个上传或下载任务正在进行。退出前会暂停这些任务并保留进度，下次启动后可继续。", sh.quitPendingCount.Get())
+		}, ui.AlertButton{Label: "继续运行", OnClick: func() { sh.quitConfirmOpen.Set(false) }},
+			ui.AlertButton{Label: "暂停并退出", OnClick: sh.confirmPauseAndQuit})
 	})
 }
 

@@ -172,6 +172,15 @@ func (m *workspaceShotMock) SubscribeTransfers(fn func([]app.FileTransferTask)) 
 func (m *workspaceShotMock) DeviceTasks(ctx context.Context) ([]app.DeviceTask, error) {
 	return m.transfer.DeviceTasks(ctx)
 }
+func (m *workspaceShotMock) CtrlDeviceTasks(ctx context.Context, ids []string, cmd string) error {
+	return m.transfer.CtrlDeviceTasks(ctx, ids, cmd)
+}
+func (m *workspaceShotMock) DeleteDeviceTaskHistory(ctx context.Context, ids []string) error {
+	return m.transfer.DeleteDeviceTaskHistory(ctx, ids)
+}
+func (m *workspaceShotMock) ClearDeviceTaskHistory(ctx context.Context, status string) error {
+	return m.transfer.ClearDeviceTaskHistory(ctx, status)
+}
 
 func TestGenerateWorkspaceScreenshots(t *testing.T) {
 	dir := os.Getenv("MINAS_SCREENSHOT_DIR")
